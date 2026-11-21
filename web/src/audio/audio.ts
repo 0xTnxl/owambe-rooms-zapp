@@ -3,6 +3,7 @@
  * Browsers only allow sound after a tap, so nothing plays until `unlock()` runs inside one.
  */
 const MUTE_KEY = "owambe.muted";
+const MUSIC_KEY = "owambe.music";
 
 export class AudioOut {
   ctx: AudioContext | null = null;
@@ -11,6 +12,8 @@ export class AudioOut {
   private master!: GainNode;
   private noiseBuf: AudioBuffer | null = null;
   muted = localStorage.getItem(MUTE_KEY) === "1";
+  /** Music can be off while sound effects stay on. */
+  musicOn = localStorage.getItem(MUSIC_KEY) !== "0";
   private listeners = new Set<() => void>();
 
   /** Call from a tap. Safe to call again; resumes a suspended context. */
@@ -31,7 +34,7 @@ export class AudioOut {
       this.master.gain.value = this.muted ? 0 : 0.9;
       this.master.connect(limiter);
       this.music = ctx.createGain();
-      this.music.gain.value = 0.55;
+      this.music.gain.value = this.musicOn ? 0.55 : 0;
       this.music.connect(this.master);
       this.sfx = ctx.createGain();
       this.sfx.gain.value = 0.8;
@@ -58,6 +61,15 @@ export class AudioOut {
     if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.05);
   }
 
+  setMusic(on: boolean): void {
+    this.musicOn = on;
+    localStorage.setItem(MUSIC_KEY, on ? "1" : "0");
+    if (this.ctx) {
+      this.music.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.music.gain.setTargetAtTime(on ? 0.55 : 0, this.ctx.currentTime, 0.08);
+    }
+  }
+
   get now(): number {
     return this.ctx?.currentTime ?? 0;
   }
@@ -76,7 +88,7 @@ export class AudioOut {
 
   /** Lowers the music for a moment (the MC talking), then brings it back. */
   duck(level: number, secs: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.musicOn) return;
     const g = this.music.gain;
     const t = this.ctx.currentTime;
     g.cancelScheduledValues(t);

@@ -9,13 +9,25 @@ import { getStage } from "./stage";
 import { Wardrobe } from "./wardrobe";
 
 type Key = keyof Look;
+type Tab = "you" | "outfit" | "head" | "extras";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "you", label: "You" },
+  { id: "outfit", label: "Outfit" },
+  { id: "head", label: "Head" },
+  { id: "extras", label: "Extras" },
+];
 
-/** Dress up: pick skin, body, hair, headwear, outfit, aso-ebi, extras and a signature dance. */
+/**
+ * Dress up: a big preview of your guest, and the options in four tabs (you, outfit, head,
+ * extras) so nothing scrolls under the buttons. Changes show at once; nothing saves until "Let's party".
+ */
 export function dressUp(ctx: Ctx, then: Screen): () => void {
   let look: Look = { ...myLook() };
+  let tab: Tab = "outfit";
   const wardrobe = new Wardrobe(look, () => music.beat());
   const stage = getStage();
-  const preview = h("div", { class: "d-preview" }, h("p", { class: "d-turn" }, "Drag to turn"));
+  const dice = h("button", { class: "d-dice", "aria-label": "Surprise me" }, "🎲");
+  const preview = h("div", { class: "d-preview" }, h("p", { class: "d-turn" }, "Drag to turn"), dice);
   const panel = h("div", { class: "d-panel" });
   const root = h("section", { class: "dress" },
     h("header", { class: "d-head" },
@@ -27,17 +39,22 @@ export function dressUp(ctx: Ctx, then: Screen): () => void {
   document.body.classList.add("in-dress");
   music.play("lobby");
 
-  const set = (k: Key, v: number) => {
+  const apply = (next: Look, sound: () => void = sfx.tap) => {
     audio.unlock();
-    look = { ...look, [k]: v };
+    look = next;
     wardrobe.setLook(look);
-    sfx.tap();
+    wardrobe.show();
+    sound();
     render();
   };
+  const set = (k: Key, v: number) => apply({ ...look, [k]: v });
 
-  const swatches = (k: Key, colours: readonly string[], label: string) =>
+  dice.addEventListener("pointerdown", (e) => e.stopPropagation());
+  dice.addEventListener("click", () => apply({ ...randomLook(mulberry32((Math.random() * 2 ** 31) | 0)), skin: look.skin, body: look.body }, sfx.pop));
+
+  const swatches = (k: Key, colours: readonly string[], label: string, note?: string) =>
     h("div", { class: "d-row" },
-      h("p", { class: "d-label" }, label),
+      h("p", { class: "d-label" }, label, note ? h("small", null, ` · ${note}`) : null),
       h("div", { class: "d-swatches" },
         colours.map((c, i) => h("button", {
           class: `d-swatch${look[k] === i ? " on" : ""}`, style: { background: c }, "aria-label": `${label} ${i + 1}`,
@@ -52,29 +69,40 @@ export function dressUp(ctx: Ctx, then: Screen): () => void {
           class: `d-chip${look[k] === i ? " on" : ""}`, "aria-pressed": look[k] === i ? "true" : "false", onclick: () => set(k, i),
         }, n))));
 
+  function rows(): HTMLElement[] {
+    switch (tab) {
+      case "you":
+        return [swatches("skin", SKIN, "Skin"), chips("body", BODIES, "Body")];
+      case "outfit":
+        return [
+          chips("outfit", OUTFITS, "Outfit"),
+          swatches("color", ASO, "Aso-ebi"),
+          chips("print", PRINTS, "Fabric"),
+          swatches("accent", ASO, "Second colour", look.print ? "the print, trims and headwear" : "trims and headwear"),
+        ];
+      case "head":
+        return [chips("head", HEADS, "On your head"), chips("hair", HAIRS, look.head && (look.hair === 1 || look.hair === 4) ? "Hair (tucked under)" : "Hair")];
+      case "extras":
+        return [chips("extra", EXTRAS, "Extras"), chips("dance", DANCES, "Your dance")];
+    }
+  }
+
   function render() {
-    paint(panel, h("div", { class: "d-inner" },
-      swatches("skin", SKIN, "Skin"),
-      chips("body", BODIES, "Body"),
-      chips("outfit", OUTFITS, "Outfit"),
-      swatches("color", ASO, "Aso-ebi"),
-      chips("print", PRINTS, "Fabric"),
-      chips("head", HEADS, "On your head"),
-      swatches("accent", ASO, look.head === 1 ? "Gele and print colour" : look.head ? "Cap and print colour" : "Second colour"),
-      chips("hair", HAIRS, "Hair"),
-      chips("extra", EXTRAS, "Extras"),
-      chips("dance", DANCES, "Your dance"),
-      h("div", { class: "d-done" },
-        h("button", {
-          class: "pill ghost",
+    paint(panel, h("div", null,
+      h("nav", { class: "d-tabs", role: "tablist" },
+        TABS.map((t) => h("button", {
+          class: `d-tab${tab === t.id ? " on" : ""}`, role: "tab", "aria-selected": tab === t.id ? "true" : "false",
           onclick: () => {
-            const l = randomLook(mulberry32((Math.random() * 2 ** 31) | 0));
-            look = { ...l, skin: look.skin };
-            wardrobe.setLook(look);
-            sfx.pop();
+            tab = t.id;
+            sfx.tap();
+            // Show off the dance when they open Extras.
+            if (t.id === "extras") wardrobe.show();
             render();
           },
-        }, "Surprise me"),
+        }, t.label))),
+      h("div", { class: "d-inner", role: "tabpanel" }, ...rows()),
+      h("div", { class: "d-done" },
+        h("button", { class: "pill ghost", onclick: () => ctx.go(then) }, "Cancel"),
         h("button", {
           class: "pill ink",
           onclick: () => {

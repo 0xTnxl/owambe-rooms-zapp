@@ -2,10 +2,10 @@ import { ASO } from "@owambe/engine";
 import {
   BoxGeometry, BufferGeometry, CatmullRomCurve3, CircleGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, Group,
   HemisphereLight, DirectionalLight, InstancedMesh, Line, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial,
-  MeshLambertMaterial, Object3D, SphereGeometry, Vector3,
+  MeshLambertMaterial, type MeshToonMaterial, Object3D, SphereGeometry, Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { canvasTexture, flat, INK, mesh, PAGE2, PAPER, shade, toon } from "./kit";
+import { canvasTexture, flat, INK, mesh, PAGE2, PAPER, shade, softToon, toon } from "./kit";
 
 export const FLOOR_R = 3.3;
 
@@ -23,6 +23,8 @@ export class Venue {
   private trim: Mesh[] = [];
   private balloons: Mesh[] = [];
   private spotCone: Mesh;
+  private roofMat: MeshToonMaterial;
+  private roofKey = "";
   private spotDisc: Mesh;
 
   constructor() {
@@ -76,7 +78,9 @@ export class Venue {
     const poleMat = toon("#d8d2c2");
     for (const [x, z] of [[-3.4, 1.1], [3.4, 1.1], [-3.4, -1.1], [3.4, -1.1]] as const) canopy.add(mesh(pole, poleMat, x, 1.25, z));
     // Turn the 4-sided cone in its geometry first, so scaling stretches a rectangle, not a diamond.
-    const roof = mesh(new ConeGeometry(2.6, 1.0, 4, 1).rotateY(Math.PI / 4), toon(PAPER), 0, 3.0, 0);
+    // Striped canvas, like a real party canopy.
+    this.roofMat = softToon({ map: this.stripes(["#e9b949"]) });
+    const roof = mesh(new ConeGeometry(2.6, 1.0, 4, 1).rotateY(Math.PI / 4), this.roofMat, 0, 3.0, 0);
     roof.scale.set(1.85, 1, 0.6);
     canopy.add(roof);
     // Scalloped trim along the front edge, in the room's colours.
@@ -199,9 +203,27 @@ export class Venue {
     g.add(this.spot);
   }
 
-  /** The room's aso-ebi colours on the trim and balloons. */
+  private stripes(colours: string[]) {
+    return canvasTexture(256, 32, (c) => {
+      c.fillStyle = PAPER;
+      c.fillRect(0, 0, 256, 32);
+      for (let i = 0; i < 16; i += 2) {
+        c.fillStyle = colours[(i / 2) % colours.length]!;
+        c.fillRect(i * 16, 0, 16, 32);
+      }
+    });
+  }
+
+  /** The room's aso-ebi colours on the trim, balloons and canopy stripes. */
   setColours(colours: string[]): void {
     if (!colours.length) return;
+    const key = colours.join(",");
+    if (key !== this.roofKey) {
+      this.roofKey = key;
+      this.roofMat.map?.dispose();
+      this.roofMat.map = this.stripes([...new Set(colours)].filter((c) => c !== PAPER).slice(0, 4));
+      this.roofMat.needsUpdate = true;
+    }
     this.trim.forEach((m, i) => (m.material = toon(colours[i % colours.length]!)));
     this.balloons.forEach((m, i) => (m.material = toon(shade(colours[(i * 5) % colours.length]!, 1))));
   }

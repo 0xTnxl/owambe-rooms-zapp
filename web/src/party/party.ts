@@ -465,6 +465,12 @@ export class Party implements View {
     this.camera.lookAt(this.camLook);
   }
 
+  /** A guest's aso-ebi colour, so the controls can show the same colour as the person on the floor. */
+  colour(id: string): string {
+    const g = this.guests.get(id);
+    return g ? ASO[g.look.color] ?? "#d8d2c2" : "#d8d2c2";
+  }
+
   /** The guest objects, for the wardrobe preview. */
   guest(id: string): Guest | undefined {
     return this.guests.get(id);
