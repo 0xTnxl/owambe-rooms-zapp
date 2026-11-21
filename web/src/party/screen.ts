@@ -2,10 +2,12 @@ import { formatPlayNaira as naira, type GameEvent, ITEMS, type ItemId, type Publ
 import { audio } from "../audio/audio";
 import { type Cue, music } from "../audio/music";
 import * as sfx from "../audio/sfx";
+import { api, errorText, type LobbyView } from "../api";
 import type { Ctx } from "../ctx";
 import type { Game } from "../game";
 import { first, h, paint, sheet, toast } from "../h";
-import { appLink, share } from "../zend";
+import { addFriend, chatWith, personMenu, postToFeed, shareResult } from "../social";
+import { inZend } from "../zend";
 import { Party } from "./party";
 import { getStage, type View } from "./stage";
 
@@ -57,6 +59,12 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
   let lastPhase = "";
   let reactOpen = false;
   let coached = localStorage.getItem(COACH_KEY) === "1";
+  /** Online only: whose reactions this device hides, friend adds in flight, and the feed card. */
+  const muted = new Set<string>();
+  const friend: Record<string, "adding" | "done"> = {};
+  let friendsOff = false;
+  let posted = false;
+  const isHuman = (id: string) => !game.practice && id !== me.id && game.state.humans.includes(id);
 
   const round = () => game.state.round;
   const seat = (id: string | null) => (id ? round()?.seats.find((s) => s.id === id) : undefined);
@@ -466,6 +474,9 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
             ? "Sprayed plenty. Pick someone else"
             : used ? `Sprayed ${naira(used)} of ${naira(r.sprayCap)} in a row` : "Flick up on the floor, or hold Spray"),
           h("i", { class: "p-meter", style: { "--f": String(Math.min(1, frac)) } }))),
+      isHuman(target.id)
+        ? h("button", { class: "p-step more", "aria-label": `Mute, report or avoid ${target.name}`, onclick: () => void personMenu(game, target, muted, false).then(schedule) }, "⋯")
+        : null,
       h("button", { class: "p-step", "aria-label": "Next person", onclick: () => cycle(1) }, "›"));
   }
 
@@ -536,10 +547,7 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     const mine = seat(me.id);
     const rank = 1 + res.standings.findIndex((s) => s.id === me.id);
     const topBag = Math.max(1, ...res.standings.map((s) => s.bag));
-    const shareResult = async () => {
-      const out = await share(`${loser.id === me.id ? "I" : first(loser.name)} lost Owambe Rooms, left holding ${naira(loser.bag)} in play money (not real) 😂 Come and play.`, appLink());
-      if (out === "copied") toast("Link copied");
-    };
+    const humans = r.seats.filter((s) => game.state.humans.includes(s.id)).length;
     const lost = loser.id === me.id;
     return h(
       "div",
@@ -564,19 +572,70 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
             h("span", null, name(st.id), seat(st.id)?.bot ? h("small", null, " · bot") : null),
             h("b", null, naira(st.bag)),
             h("i", { class: "p-bar", style: { "--f": String(st.bag / topBag), background: party.colour(st.id) } })))),
+        friendsBlock(r),
         notReal()),
       h("div", { class: "p-results-actions" },
         h("button", { class: "pill ink", onclick: playAgain }, "Play again"),
         h("div", { class: "p-row" },
-          h("button", { class: "pill ghost", onclick: () => ctx.go({ kind: "dressup", then: { kind: "practice", me } }) }, "Dress up"),
-          h("button", { class: "pill ghost", onclick: shareResult }, "Share"),
+          game.practice
+            ? h("button", { class: "pill ghost", onclick: () => ctx.go({ kind: "dressup", then: { kind: "practice", me } }) }, "Dress up")
+            : inZend && humans >= 2 && !posted
+              ? h("button", { class: "pill ghost", onclick: async () => ((posted = await postToFeed(game, r)), schedule()) }, "Post to feed")
+              : null,
+          h("button", { class: "pill ghost", onclick: () => shareResult(loser, me.id) }, "Share"),
           h("button", { class: "pill ghost", onclick: () => ctx.go(ctx.me ? { kind: "home" } : { kind: "landing", room: null }) }, ctx.me ? "Home" : "Done"))),
     );
   }
 
-  function playAgain() {
+  /** Online: everyone else who's human, with Add friend, Add back or Chat. */
+  function friendsBlock(r: PublicRound) {
+    const people = r.seats.filter((s) => isHuman(s.id));
+    if (!people.length) return null;
+    if (friendsOff || !inZend) return h("p", { class: "fine" }, "Open Owambe in Zend to add the people you played with.");
+    const mine = seat(me.id);
+    const added = game.state.added;
+    return h("div", { class: "p-friends" },
+      h("h3", null, "Clicked with someone?"),
+      people.map((s) => {
+        const iAdded = friend[s.id] === "done" || added.some(([a, b]) => a === me.id && b === s.id);
+        const theyAdded = added.some(([a, b]) => a === s.id && b === me.id);
+        const gaveThem = mine?.gave[s.id] ?? 0;
+        const gaveMe = s.gave[me.id] ?? 0;
+        const line = [gaveThem && `You gave them ${naira(gaveThem)}`, gaveMe && `They gave you ${naira(gaveMe)}`].filter(Boolean).join(" · ");
+        return h("div", { class: "p-friend" },
+          dot(s.id),
+          h("div", null, h("b", null, first(s.name)), h("small", null, theyAdded && !iAdded ? `${first(s.name)} added you!` : line || "Played with you")),
+          iAdded
+            ? h("button", { class: "pill ghost small", onclick: () => chatWith(s) }, "Chat")
+            : h("button", {
+                class: "pill ink small", disabled: friend[s.id] === "adding",
+                onclick: async () => {
+                  friend[s.id] = "adding";
+                  schedule();
+                  const out = await addFriend(game, r, s);
+                  if (out === "done") friend[s.id] = "done";
+                  else delete friend[s.id];
+                  if (out === "unsupported") friendsOff = true;
+                  schedule();
+                },
+              }, theyAdded ? "Add back" : "Add friend"),
+          h("button", { class: "p-step more", "aria-label": `Report or avoid ${s.name}`, onclick: () => void personMenu(game, s, muted, true) }, "⋯"));
+      }));
+  }
+
+  async function playAgain() {
     audio.unlock();
-    ctx.go({ kind: "practice", me });
+    if (game.practice) return ctx.go({ kind: "practice", me });
+    try {
+      ctx.go({ kind: "lobby", lobby: await api<LobbyView>("POST", "/api/play", { mode: "again", round: game.roundId }) });
+    } catch (e) {
+      // The round was forgotten (server restart): a new public game instead.
+      try {
+        ctx.go({ kind: "lobby", lobby: await api<LobbyView>("POST", "/api/play", { mode: "public" }) });
+      } catch {
+        toast(errorText(e));
+      }
+    }
   }
 
   function leaveRound() {
@@ -657,7 +716,7 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
   const offEvents = game.onEvents((ev) => {
     party.play(ev);
     for (const e of ev) {
-      if (e.k === "react") float(e.seat, e.r);
+      if (e.k === "react" && !muted.has(e.seat)) float(e.seat, e.r);
       if (e.k === "spray" && e.to === me.id) pop(`+${naira(e.amount)}`, "plus");
       if (e.k === "gift" && e.to === me.id) pop(`+${naira(e.amount)} ${ITEMS.find((i) => i.id === e.item)?.emoji ?? ""}`, "plus");
       narrate(e);

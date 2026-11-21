@@ -3,7 +3,8 @@ import { api, errorText, type LobbyView } from "../api";
 import type { Ctx } from "../ctx";
 import { type Game, PracticeGame } from "../game";
 import { avatar, first, h, paint, sheet, toast } from "../h";
-import { appLink, code, inZend, share, zend } from "../zend";
+import { shareResult as shareLoser } from "../social";
+import { code, inZend, zend } from "../zend";
 
 const REPORT_REASONS = [
   { label: "Rude or mean", value: "rude" },
@@ -338,10 +339,8 @@ export function play(ctx: Ctx, game: Game): () => void {
     const loser = r.seats.find((s) => s.id === res.loserId)!;
     const name = (id: string) => (id === me.id ? "You" : first(r.seats.find((s) => s.id === id)?.name ?? ""));
     const humans = r.seats.filter((s) => isHuman(s.id)).length;
-    const shareResult = async () => {
-      const out = await share(`${loser.id === me.id ? "I" : first(loser.name)} lost Owambe Rooms, left holding ${naira(loser.bag)} in play money (not real) 😂 Come and play.`, appLink());
-      if (out === "copied") toast("Link copied");
-    };
+    // Share text can land in a Zend chat, next to real payments: no ₦ there.
+    const shareResult = () => shareLoser(loser, me.id);
     return h(
       "section",
       { class: "screen results" },

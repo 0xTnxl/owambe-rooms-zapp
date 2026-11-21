@@ -92,7 +92,7 @@ async function resume(): Promise<boolean> {
     const game = new OnlineGame(ctx.me!, l.roundId);
     await game.start();
     if (game.state.round && game.state.round.phase !== "done") {
-      ctx.go({ kind: "play", game });
+      ctx.go({ kind: "party", game });
       return true;
     }
     game.close();

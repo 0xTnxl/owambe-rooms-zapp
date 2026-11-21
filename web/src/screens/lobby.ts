@@ -2,13 +2,9 @@ import { api, errorText, type LobbyView } from "../api";
 import type { Ctx } from "../ctx";
 import { OnlineGame } from "../game";
 import { avatar, first, h, paint, toast } from "../h";
-import { appLink, share } from "../zend";
+import { inviteShare } from "../social";
 
-export async function inviteShare(code: string): Promise<void> {
-  const r = await share("Join my Owambe room 🎉 Everyone gets ₦50B in play money (not real). Spend it before the timer ends. Biggest bag loses.", appLink({ room: code }));
-  if (r === "copied") toast("Link copied");
-  if (r === "failed") toast("Couldn't share. Tell them the code instead.");
-}
+export { inviteShare };
 
 export function lobby(ctx: Ctx, initial: LobbyView): () => void {
   let view = initial;
@@ -86,7 +82,7 @@ export function lobby(ctx: Ctx, initial: LobbyView): () => void {
         if (view.status === "started" && view.roundId) {
           const game = new OnlineGame(ctx.me!, view.roundId);
           void game.start();
-          return ctx.go({ kind: "play", game });
+          return ctx.go({ kind: "party", game });
         }
         render();
       } catch (e) {
@@ -99,7 +95,7 @@ export function lobby(ctx: Ctx, initial: LobbyView): () => void {
   if (initial.status === "started" && initial.roundId) {
     const game = new OnlineGame(ctx.me!, initial.roundId);
     void game.start();
-    queueMicrotask(() => ctx.go({ kind: "play", game }));
+    queueMicrotask(() => ctx.go({ kind: "party", game }));
     return () => {};
   }
   render();
