@@ -144,6 +144,10 @@ export function play(ctx: Ctx, game: Game): () => void {
       "div",
       { class: "tray" },
       h("p", { class: "hint" }, capped ? `That's ${r.cap} in a row to ${first(t.name)}. Gift someone else first.` : `Gift ${first(t.name)}:`),
+      h("button", {
+        class: "btn big spray", disabled: mine.streakTo === t.id && mine.sprayRun + r.sprayAmount > r.sprayCap || r.sprayAmount > mine.bag - held,
+        onclick: () => game.spray(t.id), "aria-label": `Spray ${t.name} ${naira(r.sprayAmount)}`,
+      }, `💵 Spray ${naira(r.sprayAmount)}`),
       h(
         "div",
         { class: "items" },
