@@ -5,7 +5,7 @@ import {
 } from "three";
 import { cloth } from "./cloth";
 import { FACE, faceMaterial, type Mood } from "./face";
-import { blob, clamp01, damp, geo, GOLD, HAIR, INK, mesh, PAPER, shade, toon } from "./kit";
+import { blob, clamp01, damp, geo, GOLD, HAIR, mesh, PAPER, shade, softToon, toon } from "./kit";
 
 export type Pose = "idle" | "dance" | "sit" | "slump" | "cheer";
 
@@ -15,6 +15,8 @@ const HEAD_R = 0.24;
 /** Head centre, from the hips. */
 const HEAD_Y = 0.64;
 const FLOOR_TOP = 0.06;
+/** Shades' lenses: a warm dark tint you can see the eyes through. */
+const SHADES = softToon({ color: "#2a1d16", transparent: true, opacity: 0.58, depthWrite: false });
 
 // ── Shapes ──────────────────────────────────────────────────────────────
 // Bodies are lathed from a profile (radius, height), so every outfit has its own silhouette:
@@ -51,7 +53,20 @@ const G = {
   ear: () => geo("ear", () => new SphereGeometry(0.05, 12, 8)),
   hairCap: () => geo("hairCap", () => new SphereGeometry(HEAD_R * 1.035, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.43)),
   ball: () => geo("ball", () => new SphereGeometry(1, 20, 14)),
-  curl: () => geo("curl", () => new IcosahedronGeometry(1, 1)),
+  afro: () => geo("afro", () => {
+    // A sphere with its surface pushed out in small round lumps, like coils seen from afar.
+    const g = new IcosahedronGeometry(1, 5);
+    const p = g.attributes.position!;
+    const v = new Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).normalize();
+      const lumps = Math.sin(v.x * 17) * Math.sin(v.y * 19 + 1.3) * Math.sin(v.z * 15 + 0.7);
+      v.multiplyScalar(1 + 0.055 * lumps + 0.02 * Math.sin(v.x * 41 + v.z * 37));
+      p.setXYZ(i, v.x, v.y, v.z);
+    }
+    g.computeVertexNormals();
+    return g;
+  }),
   strand: (r: number, l: number) => geo(`strand${r}:${l}`, () => new CapsuleGeometry(r, l, 4, 8)),
   ring: (r: number, t: number) => geo(`ring${r}:${t}`, () => new TorusGeometry(r, t, 10, 32)),
   cyl: (a: number, b: number, h: number) => geo(`cyl${a}:${b}:${h}`, () => new CylinderGeometry(a, b, h, 24)),
@@ -239,21 +254,11 @@ export class Guest {
       // Afro: a soft dome with curls round its edge, so the outline reads as hair.
       // Afro: a soft dome set back from the forehead, its surface covered in small curls sunk
       // half into it, so the outline is bumpy without looking like balls stuck on.
+      // Afro: one soft, bumpy cloud (the surface pushed in and out), set back from the forehead.
       cap();
-      const [cy, cz, rx, ry, rz] = [0.12, -0.08, 0.31, 0.28, 0.3];
-      h.add(blobby(H, rx * 0.97, ry * 0.97, rz * 0.97, 0, cy, cz));
-      const n = 60;
-      for (let i = 0; i < n; i++) {
-        const y = 1 - (i / (n - 1)) * 1.25;
-        const r = Math.sqrt(Math.max(0, 1 - y * y));
-        const a = i * 2.39996;
-        const z = Math.sin(a) * r;
-        if (z > 0.35 && y < 0.35) continue; // keep the face clear
-        const c = mesh(G.curl(), H, Math.cos(a) * r * rx * 0.94, cy + y * ry * 0.94, cz + z * rz * 0.94);
-        c.scale.setScalar(0.042 + (i % 3) * 0.006);
-        c.rotation.set(i, i * 2, 0);
-        h.add(c);
-      }
+      const afro = mesh(G.afro(), H, 0, 0.12, -0.08);
+      afro.scale.set(0.31, 0.28, 0.3);
+      h.add(afro);
     } else if (hair === 2 || hair === 4) {
       // Braids with beads in the accent colour, or thicker locs.
       cap();
@@ -327,13 +332,14 @@ export class Guest {
 
     // ── Extras ──
     if (look.extra === 1) {
-      // Round shades with a gold frame.
-      const lens = toon(INK);
+      // Round shades with a gold frame. Tinted, not black, so the eyes still show.
+      const lens = SHADES;
       const frame = toon(GOLD);
       for (const side of [-1, 1]) {
         const l = mesh(G.cyl(0.052, 0.052, 0.014), lens, side * 0.06, -0.004, HEAD_R + 0.004);
         l.rotation.x = Math.PI / 2;
         l.rotation.y = side * -0.22;
+        l.renderOrder = 3;
         h.add(l);
         const rim = mesh(G.ring(0.053, 0.0065), frame, side * 0.06, -0.004, HEAD_R + 0.011);
         rim.rotation.y = side * -0.22;

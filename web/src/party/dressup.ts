@@ -9,10 +9,11 @@ import { getStage } from "./stage";
 import { Wardrobe } from "./wardrobe";
 
 type Key = keyof Look;
-type Tab = "you" | "outfit" | "head" | "extras";
+type Tab = "you" | "outfit" | "colours" | "head" | "extras";
 const TABS: { id: Tab; label: string }[] = [
   { id: "you", label: "You" },
   { id: "outfit", label: "Outfit" },
+  { id: "colours", label: "Colours" },
   { id: "head", label: "Head" },
   { id: "extras", label: "Extras" },
 ];
@@ -74,10 +75,10 @@ export function dressUp(ctx: Ctx, then: Screen): () => void {
       case "you":
         return [swatches("skin", SKIN, "Skin"), chips("body", BODIES, "Body")];
       case "outfit":
+        return [chips("outfit", OUTFITS, "Outfit"), chips("print", PRINTS, "Fabric")];
+      case "colours":
         return [
-          chips("outfit", OUTFITS, "Outfit"),
           swatches("color", ASO, "Aso-ebi"),
-          chips("print", PRINTS, "Fabric"),
           swatches("accent", ASO, "Second colour", look.print ? "the print, trims and headwear" : "trims and headwear"),
         ];
       case "head":

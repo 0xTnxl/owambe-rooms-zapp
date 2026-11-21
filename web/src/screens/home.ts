@@ -4,7 +4,7 @@ import type { Ctx } from "../ctx";
 import { audio } from "../audio/audio";
 import { avatar, first, h, toast } from "../h";
 import { loadParty } from "../lazy";
-import { hasDressed } from "../outfit";
+import { hasDressed, syncLook } from "../outfit";
 import { appLink, inZend } from "../zend";
 
 const START = formatPlayNaira(DEFAULT_CONFIG.startBag);
@@ -146,6 +146,7 @@ export function landing(ctx: Ctx, room: string | null): () => void {
               onclick: async () => {
                 try {
                   ctx.me = await signIn({ name: name.value || "Player" }, true);
+                  await syncLook();
                   if (room) await playOrToast(ctx, { mode: "room", code: room, via: "link" });
                   else ctx.go({ kind: "home" });
                 } catch (e) {

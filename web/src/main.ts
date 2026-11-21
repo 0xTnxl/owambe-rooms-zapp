@@ -7,7 +7,7 @@ import { api, errorText, hasSession, type LobbyView, type Me, setSession, signIn
 import type { Ctx, Screen } from "./ctx";
 import { OnlineGame, PracticeGame } from "./game";
 import { loadParty } from "./lazy";
-import { myLookCode } from "./outfit";
+import { myLookCode, syncLook } from "./outfit";
 import { h, toast } from "./h";
 import { home, landing, playOrToast } from "./screens/home";
 import { lobby } from "./screens/lobby";
@@ -137,6 +137,7 @@ async function boot(): Promise<void> {
       const who = await api<{ player: Me }>("GET", "/api/me").catch(() => null);
       if (who) {
         ctx.me = who.player;
+        await syncLook();
         if (roomParam) return playOrToast(ctx, { mode: "room", code: roomParam, via: "link" });
         if (await resume()) return;
         return ctx.go({ kind: "home" });
@@ -148,6 +149,7 @@ async function boot(): Promise<void> {
 
   try {
     ctx.me = await signInWithZend();
+    void syncLook();
   } catch (e) {
     const c = code(e);
     return ctx.go({

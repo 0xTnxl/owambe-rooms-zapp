@@ -137,13 +137,13 @@ export function play(ctx: Ctx, game: Game): () => void {
 
   function tray(r: PublicRound, mine: PublicSeat) {
     const t = target ? r.seats.find((s) => s.id === target && !s.away) : undefined;
-    if (!t) return h("p", { class: "hint" }, r.phase === "ready" ? "Get ready…" : "Tap someone to gift them");
+    if (!t) return h("p", { class: "hint" }, r.phase === "ready" ? "Get ready…" : "Tap someone to spray or gift them");
     const held = r.auction?.high?.seat === me.id ? r.auction.high.amount : 0;
     const capped = mine.streakTo === t.id && mine.streakN >= r.cap;
     return h(
       "div",
       { class: "tray" },
-      h("p", { class: "hint" }, capped ? `That's ${r.cap} in a row to ${first(t.name)}. Gift someone else first.` : `Gift ${first(t.name)}:`),
+      h("p", { class: "hint" }, capped ? `That's ${r.cap} in a row to ${first(t.name)}. Gift someone else first.` : `Spray or gift ${first(t.name)}:`),
       h("button", {
         class: "btn big spray", disabled: mine.streakTo === t.id && mine.sprayRun + r.sprayAmount > r.sprayCap || r.sprayAmount > mine.bag - held,
         onclick: () => game.spray(t.id), "aria-label": `Spray ${t.name} ${naira(r.sprayAmount)}`,

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
 import { loadConfig } from "../src/config";
 import type { Req } from "../src/http";
+import { FileLooks, PgLooks } from "../src/looks";
 import { Matchmaker } from "../src/matchmaker";
 import { Rounds } from "../src/rounds";
 import { AvoidStore } from "../src/store";
@@ -225,6 +226,80 @@ describe("round runner", () => {
     room.h.message("a", { t: "added", to: "b" });
     room.h.message("a", { t: "added", to: "zu_nobody" });
     expect(r.addsFor()).toEqual([["a", "b"]]);
+  });
+});
+
+describe("outfits", () => {
+  const LOOK = "24101106001";
+
+  it("seats people in their saved outfits, and a failing store never blocks a round", async () => {
+    const zend = new FakeZend();
+    const looks = new FileLooks(null);
+    await looks.set("a", LOOK);
+    const rounds = new Rounds({ cfg, zend, log: () => {}, now: () => 1, looks });
+    live.push(rounds);
+    const id = await rounds.start({ kind: "public", code: null, humans: [p("a"), p("b")] });
+    const seats = rounds.get(id)!.round.seats;
+    expect(seats.find((s) => s.id === "a")!.look).toBe(LOOK);
+    expect(seats.find((s) => s.id === "b")!.look).toBeNull();
+    expect(seats.filter((s) => s.bot).every((s) => s.look)).toBe(true);
+
+    const log: string[] = [];
+    const broken = { get: () => Promise.reject(new Error("down")), set: () => Promise.resolve() };
+    const r2 = new Rounds({ cfg, zend, log: (t) => void log.push(t), now: () => 1, looks: broken });
+    live.push(r2);
+    const id2 = await r2.start({ kind: "public", code: null, humans: [p("a")] });
+    expect(r2.get(id2)!.round.seats.find((s) => s.id === "a")!.look).toBeNull();
+    expect(log).toContain("looks_get_failed");
+  });
+
+  it("saves and loads your outfit, and refuses bad codes", async () => {
+    const looks = new FileLooks(null);
+    const app = createApp({ cfg, zend: new FakeZend(), dev: null, log: () => {}, looks });
+    const token = signToken(SECRET, { id: "zu_me", name: "Me", avatar: null }, "s", Date.now());
+    const auth = { authorization: `Bearer ${token}` };
+    const call = (method: string, path: string, body: Record<string, unknown> = {}) =>
+      app.router.match(method, path)!.handler({ method, path, params: {}, query: new URLSearchParams(), headers: auth, ip: "1", raw: "", body });
+    expect((await call("GET", "/api/look")).body).toEqual({ look: null });
+    expect((await call("POST", "/api/look", { look: "1zzzzzzzzz" })).status).toBe(400);
+    expect((await call("POST", "/api/look", { look: { x: 1 } })).status).toBe(400);
+    expect((await call("POST", "/api/look", { look: LOOK })).status).toBe(200);
+    expect((await call("GET", "/api/look")).body).toEqual({ look: LOOK });
+    expect(await looks.get(["zu_me", "zu_other"])).toEqual({ zu_me: LOOK });
+  });
+
+  it("uses Postgres with bound parameters: creates the table once, caches reads, upserts", async () => {
+    const calls: { text: string; params?: unknown[] }[] = [];
+    const db = {
+      async query(text: string, params?: unknown[]) {
+        calls.push({ text, params });
+        if (text.startsWith("select")) return { rows: [{ player: "zu_a", look: LOOK }, { player: "zu_b", look: "garbage" }] };
+        return { rows: [] };
+      },
+    };
+    const s = new PgLooks(db, () => 1000);
+    expect(await s.get(["zu_a", "zu_b", "x'); drop table owambe_looks; --"])).toEqual({ zu_a: LOOK });
+    expect(calls[0]!.text).toContain("create table if not exists public.owambe_looks");
+    expect(calls[0]!.text).toContain("enable row level security");
+    expect(calls[1]!.text).toContain("= any($1::text[])");
+    // Ids go in as a parameter, never into the SQL text.
+    expect(calls[1]!.params).toEqual([["zu_a", "zu_b", "x'); drop table owambe_looks; --"]]);
+    // Cached: no second read, including for people with no outfit.
+    expect(await s.get(["zu_a", "zu_b"])).toEqual({ zu_a: LOOK });
+    expect(calls).toHaveLength(2);
+    await s.set("zu_c", LOOK);
+    expect(calls[2]!.text).toContain("on conflict (player) do update");
+    expect(calls[2]!.params).toEqual(["zu_c", LOOK]);
+    expect(calls.filter((c) => c.text.includes("create table"))).toHaveLength(1);
+  });
+
+  it("checks DATABASE_URL: a valid URL, an encoded password, and the pooler address", () => {
+    const base = { SESSION_SECRET: SECRET, ZEND_APP_KEY: "zapp_sk_x", ZEND_WEBHOOK_SECRET: "w" };
+    expect(() => loadConfig({ ...base, DATABASE_URL: "not a url" })).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig({ ...base, DATABASE_URL: "postgresql://postgres:pw@db.abcd.supabase.co:5432/postgres" })).toThrow(/pooler/);
+    const ok = "postgresql://postgres.abcd:p%40ss@aws-1-eu-central-2.pooler.supabase.com:5432/postgres";
+    expect(loadConfig({ ...base, DATABASE_URL: ok }).databaseUrl).toBe(ok);
+    expect(loadConfig(base).databaseUrl).toBe("");
   });
 });
 

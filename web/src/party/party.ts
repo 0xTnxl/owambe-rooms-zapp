@@ -439,8 +439,9 @@ export class Party implements View {
 
   private updateCamera(dt: number, t: number, phase: string): void {
     const p = this.portrait;
-    const want = new Vector3(0, p ? 9.6 : 6.6, p ? 10.2 : 8.4);
-    const look = new Vector3(0, p ? 0.2 : 0.5, p ? -0.9 : -0.8);
+    // Lower and closer than a bird's-eye view, so faces read, with the whole ring still in shot.
+    const want = new Vector3(0, p ? 7.2 : 5.4, p ? 9.4 : 8.0);
+    const look = new Vector3(0, p ? 0.35 : 0.6, p ? -0.5 : -0.6);
     if (phase === "results" || phase === "done") {
       want.set(0, p ? 5.2 : 4.2, p ? 7.4 : 6.4);
       look.set(0, 0.7, 0);

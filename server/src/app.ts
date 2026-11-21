@@ -4,6 +4,7 @@ import { type DevZend } from "./devzend";
 import { err, type Handler, Limiter, ok, type Req, type Res, Router, str } from "./http";
 import { MatchError, Matchmaker } from "./matchmaker";
 import { Rounds, type Seated } from "./rounds";
+import { FileLooks, type LookStore, PgLooks, validLook } from "./looks";
 import { AvoidStore, type Log } from "./store";
 import { type Claims, newSid, signToken, verifyToken } from "./token";
 import type { ZendPort } from "./zend";
@@ -18,11 +19,13 @@ export interface App {
 
 const REPORT_REASONS = ["rude", "harassment", "cheating", "spam", "underage", "other"] as const;
 
-export function createApp(deps: { cfg: ServerConfig; zend: ZendPort; dev: DevZend | null; log: Log; now?: () => number }): App {
+export function createApp(deps: { cfg: ServerConfig; zend: ZendPort; dev: DevZend | null; log: Log; now?: () => number; looks?: LookStore }): App {
   const { cfg, zend, log } = deps;
   const now = deps.now ?? Date.now;
   const avoid = new AvoidStore(cfg.dev ? null : cfg.dataDir);
-  const rounds = new Rounds({ cfg, zend, log, now });
+  const looks: LookStore = deps.looks
+    ?? (cfg.databaseUrl ? new PgLooks(cfg.databaseUrl, now, cfg.databaseCa) : new FileLooks(cfg.dataDir || null));
+  const rounds = new Rounds({ cfg, zend, log, now, looks });
   const match = new Matchmaker({
     cfg, zend, avoid, log, now,
     startRound: (p) => rounds.start(p),
@@ -186,6 +189,29 @@ export function createApp(deps: { cfg: ServerConfig; zend: ZendPort; dev: DevZen
   router.on("GET", "/healthz", () => ok({ ok: true }));
 
   router.on("GET", "/api/config", () => ok({ dev: cfg.dev, slug: cfg.slug, labelBots: cfg.labelBots, roundSecs: cfg.game.playMs / 1000 }));
+
+  // ── Outfits ─────────────────────────────────────────────────────────────
+
+  router.on("GET", "/api/look", signedIn(60, async (c) => {
+    try {
+      return ok({ look: (await looks.get([c.id]))[c.id] ?? null });
+    } catch (e) {
+      log("looks_get_failed", { error: String((e as Error).message ?? e) });
+      return err(503, "TRY_LATER", "Couldn't load your outfit. Try again.");
+    }
+  }));
+
+  router.on("POST", "/api/look", signedIn(30, async (c, req) => {
+    const look = validLook(req.body.look);
+    if (!look) return err(400, "BAD_REQUEST", "That outfit isn't valid");
+    try {
+      await looks.set(c.id, look);
+      return ok({ look });
+    } catch (e) {
+      log("looks_set_failed", { error: String((e as Error).message ?? e) });
+      return err(503, "TRY_LATER", "Couldn't save your outfit. Try again.");
+    }
+  }));
 
   router.on("GET", "/api/me", signedIn(60, (c) => ok({ player: { id: c.id, name: c.name, avatar: c.avatar } })));
 

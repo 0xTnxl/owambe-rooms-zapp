@@ -1,33 +1,54 @@
 import { decodeLook, DEFAULT_LOOK, encodeLook, type Look } from "@owambe/engine";
+import { api, hasSession } from "./api";
 
 /**
- * The player's outfit. Kept on this phone for now; it moves to the game server (keyed by Zend
- * user) when online rounds show outfits.
+ * The player's outfit. Signed in, the game server keeps it (so other players see it in online
+ * rounds); this phone keeps a copy so dress-up and practice work offline and signed out.
  */
 const KEY = "owambe.look";
 
-export function myLook(): Look {
+function local(): string | null {
   try {
-    return decodeLook(localStorage.getItem(KEY)) ?? DEFAULT_LOOK;
+    const v = localStorage.getItem(KEY);
+    return decodeLook(v) ? v : null;
   } catch {
-    return DEFAULT_LOOK;
+    return null;
   }
 }
 
-export function hasDressed(): boolean {
+function keep(code: string): void {
   try {
-    return decodeLook(localStorage.getItem(KEY)) !== null;
-  } catch {
-    return false;
-  }
-}
-
-export function saveLook(l: Look): void {
-  try {
-    localStorage.setItem(KEY, encodeLook(l));
+    localStorage.setItem(KEY, code);
   } catch {
     // Private mode: the outfit lasts this visit only.
   }
 }
 
+export const myLook = (): Look => decodeLook(local()) ?? DEFAULT_LOOK;
+export const hasDressed = () => local() !== null;
 export const myLookCode = () => encodeLook(myLook());
+
+/** Saves here and, when signed in, on the server. A failed upload is retried at the next sign-in. */
+export function saveLook(l: Look): void {
+  const code = encodeLook(l);
+  keep(code);
+  if (hasSession()) void api("POST", "/api/look", { look: code }).catch(() => {});
+}
+
+/**
+ * After sign-in: the server's outfit wins if it has one (you dressed up on another phone);
+ * otherwise this phone's outfit is uploaded.
+ */
+export async function syncLook(): Promise<void> {
+  if (!hasSession()) return;
+  try {
+    const r = await api<{ look: string | null }>("GET", "/api/look");
+    if (r.look && decodeLook(r.look)) keep(r.look);
+    else {
+      const mine = local();
+      if (mine) await api("POST", "/api/look", { look: mine });
+    }
+  } catch {
+    // Offline or the store is down: keep the copy here.
+  }
+}

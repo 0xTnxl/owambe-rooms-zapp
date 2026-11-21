@@ -6,18 +6,21 @@
   "scripts": {
     "dev": "OWAMBE_DEV=1 tsx watch src/main.ts",
     "start": "node dist/main.js",
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=esm --outfile=dist/main.js --external:bufferutil --external:utf-8-validate --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=esm --outfile=dist/main.js --external:bufferutil --external:utf-8-validate --external:pg-native --external:pg-cloudflare --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
     "typecheck": "tsc -p .",
     "test": "vitest run",
-    "metrics": "tsx scripts/metrics.ts"
+    "metrics": "tsx scripts/metrics.ts",
+    "dbcheck": "tsx scripts/dbcheck.ts"
   },
   "dependencies": {
     "@owambe/engine": "workspace:*",
     "@zendfi/appkit": "^0.6.0",
+    "pg": "^8.23.1",
     "ws": "^8.18.3"
   },
   "devDependencies": {
     "@types/node": "^20.19.0",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.1",
     "esbuild": "^0.25.0",
     "tsx": "^4.20.0",

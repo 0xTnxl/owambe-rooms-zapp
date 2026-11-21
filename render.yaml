@@ -25,6 +25,10 @@ services:
         value: owambe
       - key: FRAME_ANCESTORS
         value: https://app.usezend.app
+      # Outfits in Supabase Postgres (session pooler address; see .env.example). The free plan has
+      # no disk, so without this saved outfits vanish on every deploy.
+      - key: DATABASE_URL
+        sync: false
       # The server pings its own RENDER_EXTERNAL_URL every 10 minutes (src/keepalive.ts).
       - key: KEEPALIVE_MINS
         value: "10"

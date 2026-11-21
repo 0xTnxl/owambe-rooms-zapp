@@ -6,6 +6,7 @@ import {
 import type { ServerConfig } from "./config";
 import type { Log } from "./store";
 import type { Player } from "./token";
+import type { LookStore } from "./looks";
 import type { RoomIO, ZendPort } from "./zend";
 
 export interface Seated extends Player {
@@ -17,6 +18,8 @@ interface Deps {
   zend: ZendPort;
   log: Log;
   now: () => number;
+  /** Players' saved outfits. Optional: without it everyone gets an outfit picked from their id. */
+  looks?: LookStore;
 }
 
 /** Zend allows 20 frames a second per connection; stay under it. */
@@ -261,12 +264,19 @@ export class Rounds {
       createdBy: first.id, participants: others.map((h) => h.id), data: { kind: p.kind, code: p.code },
       expiresInSecs: 1800,
     });
+    // Saved outfits. A slow or failing store never holds up a round: those guests get the
+    // outfit picked from their id.
+    const looks: Record<string, string> = await (this.d.looks?.get(p.humans.map((h) => h.id)) ?? Promise.resolve({}))
+      .catch((e: unknown) => {
+        log("looks_get_failed", { error: String((e as Error).message ?? e) });
+        return {} as Record<string, string>;
+      });
     const seed = randomInt(2 ** 31);
     const rng = mulberry32(seed);
     const botCount = Math.max(0, cfg.roomSize - p.humans.length);
     const names = botNames(rng, botCount, p.humans.map((h) => h.name));
     const seats: SeatInit[] = [
-      ...p.humans.map((h) => ({ id: h.id, name: h.name, avatar: h.avatar })),
+      ...p.humans.map((h) => ({ id: h.id, name: h.name, avatar: h.avatar, look: looks[h.id] ?? null })),
       ...names.map((name, i) => ({ id: `bot_${i}`, name, avatar: null, bot: true, look: encodeLook(randomLook(rng)) })),
     ];
     // Mix bots in so seat order doesn't give them away.
