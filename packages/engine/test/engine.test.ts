@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  act, botNames, createRound, decodeLook, DEFAULT_CONFIG, DEFAULT_LOOK, encodeLook, formatPlay, formatPlayNaira, leave, lookFor,
+  act, botNames, createRound, decodeLook, ITEMS, DEFAULT_CONFIG, DEFAULT_LOOK, encodeLook, formatPlay, formatPlayNaira, leave, lookFor,
   mulberry32, parseAction, publicView, randomLook, results, type Round, seatOf, setPresent, stepBots, tick, vote,
 } from "../src";
 
@@ -117,6 +117,103 @@ describe("spraying", () => {
     expect(parseAction({ t: "spray", to: "p1" })).toEqual({ t: "spray", to: "p1" });
     expect(parseAction({ t: "spray", to: 3 })).toBeNull();
     expect(parseAction({ t: "spray", to: "x".repeat(65) })).toBeNull();
+  });
+});
+
+describe("the Chairman's Seat", () => {
+  it("flashes once, for 2 s, never in the first 10 s or the last 3 s, at ₦50B", () => {
+    const seats = Array.from({ length: 3 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, avatar: null }));
+    for (let seed = 1; seed <= 200; seed++) {
+      const r = createRound("r", cfg, seats, T0, seed);
+      const o = r.super;
+      expect(o.opensAt - r.playStart).toBeGreaterThanOrEqual(10_000);
+      expect(o.closesAt - o.opensAt).toBe(2_000);
+      expect(r.playEnd - o.closesAt).toBeGreaterThanOrEqual(3_000);
+      expect(o.price).toBe(50e9);
+    }
+  });
+
+  it("stays hidden from pages until it appears, then is gone after 2 s", () => {
+    const r = room();
+    expect(publicView(r, r.playStart).super).toBeNull();
+    expect(tick(r, r.super.opensAt)).toContainEqual(expect.objectContaining({ k: "super", state: "open" }));
+    expect(publicView(r, r.super.opensAt).super).toMatchObject({ state: "open", price: 50e9 });
+    expect(tick(r, r.super.closesAt)).toContainEqual(expect.objectContaining({ k: "super", state: "gone" }));
+    expect(act(r, "p0", { t: "super" }, r.super.closesAt)).toEqual({ ok: false, code: "NO_SUPER" });
+  });
+
+  it("goes to the first tap that can pay; the price leaves the game", () => {
+    const r = room();
+    const o = r.super;
+    tick(r, o.opensAt);
+    seatOf(r, "p0")!.bag = 40e9;
+    seatOf(r, "p1")!.bag = 70e9;
+    seatOf(r, "p2")!.bag = 90e9;
+    expect(act(r, "p0", { t: "super" }, o.opensAt + 1)).toEqual({ ok: false, code: "NOT_ENOUGH" });
+    expect(act(r, "p1", { t: "super" }, o.opensAt + 2).ok).toBe(true);
+    expect(act(r, "p2", { t: "super" }, o.opensAt + 3)).toEqual({ ok: false, code: "NO_SUPER" });
+    expect(seatOf(r, "p1")!.bag).toBe(20e9);
+    expect(seatOf(r, "p1")!.burned).toBe(50e9);
+    expect(r.super.buyer).toBe("p1");
+  });
+
+  it("guards the Chairman for 30 s, then anyone can spray them again", () => {
+    const r = room();
+    const o = r.super;
+    tick(r, o.opensAt);
+    seatOf(r, "p1")!.bag = 70e9;
+    const t = o.opensAt + 500;
+    act(r, "p1", { t: "super" }, t);
+    expect(act(r, "p0", { t: "spray", to: "p1" }, t + 1)).toEqual({ ok: false, code: "GUARDED" });
+    expect(act(r, "p0", { t: "gift", to: "p1", item: "jet" }, t + 29_999)).toEqual({ ok: false, code: "GUARDED" });
+    expect(act(r, "p0", { t: "spray", to: "p1" }, t + 30_000).ok).toBe(true);
+    // The Chairman can still give money away while guarded.
+    expect(act(r, "p1", { t: "spray", to: "p2" }, t + 2).ok).toBe(true);
+  });
+
+  it("holds back the buyer's top bid in an open auction", () => {
+    const r = room();
+    const a = r.auctions[0]!;
+    r.super.opensAt = a.opensAt + 1;
+    r.super.closesAt = a.opensAt + 2_001;
+    tick(r, a.opensAt + 1);
+    seatOf(r, "p0")!.bag = 55e9;
+    act(r, "p0", { t: "bid", amount: 6e9 }, a.opensAt + 2);
+    expect(act(r, "p0", { t: "super" }, a.opensAt + 3)).toEqual({ ok: false, code: "NOT_ENOUGH" });
+  });
+});
+
+describe("winners", () => {
+  it("the smallest bag wins", () => {
+    const r = room(3);
+    act(r, "p0", { t: "gift", to: "p1", item: "jet" }, r.playStart + 1);
+    const ev = tick(r, r.playEnd);
+    expect(r.loserId).toBe("p1");
+    expect(r.winnerId).toBe("p0");
+    expect(ev).toContainEqual({ k: "won", seat: "p0", bag: cfg.startBag - 20e9 });
+    tick(r, r.voteEnd);
+    expect(r.results).toMatchObject({ winnerId: "p0", winnerBag: 30e9, loserId: "p1" });
+  });
+
+  it("on a tie, whoever gave away more wins; the winner is never the loser", () => {
+    const r = room(3);
+    Object.assign(seatOf(r, "p0")!, { bag: 10e9, given: 40e9 });
+    Object.assign(seatOf(r, "p1")!, { bag: 10e9, given: 45e9 });
+    Object.assign(seatOf(r, "p2")!, { bag: 130e9 });
+    tick(r, r.playEnd);
+    expect(r.winnerId).toBe("p1");
+    const quiet = room(3);
+    tick(quiet, quiet.playEnd);
+    expect(quiet.winnerId).not.toBeNull();
+    expect(quiet.winnerId).not.toBe(quiet.loserId);
+  });
+
+  it("knows the new items and their prices", () => {
+    expect(ITEMS.map((i) => [i.id, i.price])).toEqual([
+      ["jollof", 2e6], ["chain", 5e8], ["danfo", 1e9], ["gen", 1e9], ["gwagon", 5e9], ["duplex", 8e9], ["yacht", 10e9], ["jet", 20e9],
+    ]);
+    expect(parseAction({ t: "gift", to: "p1", item: "yacht" })).toEqual({ t: "gift", to: "p1", item: "yacht" });
+    expect(parseAction({ t: "super" })).toEqual({ t: "super" });
   });
 });
 

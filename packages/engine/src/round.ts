@@ -51,9 +51,24 @@ export interface Auction {
   high: { seat: string; amount: number } | null;
 }
 
+/** The Chairman's Seat for this round (see `SUPER`). */
+export interface SuperOffer {
+  opensAt: number;
+  closesAt: number;
+  price: number;
+  state: "pending" | "open" | "sold" | "gone";
+  buyer: string | null;
+  /** Nobody can spray or gift the Chairman until then. */
+  guardUntil: number;
+}
+
 export interface Results {
   loserId: string;
   loserBag: number;
+  /** Smallest bag when the music stopped. */
+  winnerId: string;
+  winnerBag: number;
+  chairmanId: string | null;
   generousId: string | null;
   generousGiven: number;
   funniestIds: string[];
@@ -78,6 +93,8 @@ export interface Round {
   votes: Record<string, string>;
   recvCounter: number;
   loserId: string | null;
+  winnerId: string | null;
+  super: SuperOffer;
   results: Results | null;
 }
 
@@ -85,6 +102,7 @@ export type Action =
   | { t: "gift"; to: string; item: ItemId }
   | { t: "spray"; to: string }
   | { t: "bid"; amount: number }
+  | { t: "super" }
   | { t: "react"; r: string };
 
 export type GameEvent =
@@ -95,12 +113,14 @@ export type GameEvent =
   | { k: "bid"; idx: number; seat: string; amount: number }
   | { k: "react"; seat: string; r: string }
   | { k: "away"; seat: string; away: boolean }
-  | { k: "lost"; seat: string; bag: number };
+  | { k: "super"; state: "open" | "sold" | "gone"; buyer: string | null; price: number; /** Offer ends (open, gone) or guard ends (sold). */ until: number }
+  | { k: "lost"; seat: string; bag: number }
+  | { k: "won"; seat: string; bag: number };
 
 export type ErrorCode =
   | "NO_SEAT" | "NOT_PLAYING" | "NOT_VOTING" | "NO_ITEM" | "NO_SUCH_PERSON" | "SELF" | "AWAY"
   | "CAP_REACHED" | "SPRAY_CAP" | "NOT_ENOUGH" | "NO_AUCTION" | "TOO_LOW" | "ALREADY_TOP" | "BAD_REACTION"
-  | "SLOW_DOWN" | "BAD_ACTION";
+  | "SLOW_DOWN" | "BAD_ACTION" | "NO_SUPER" | "GUARDED";
 
 export type ActResult = { ok: true; events: GameEvent[] } | { ok: false; code: ErrorCode };
 
@@ -142,8 +162,25 @@ export function createRound(id: string, cfg: Config, seats: SeatInit[], now: num
     votes: {},
     recvCounter: 0,
     loserId: null,
+    winnerId: null,
+    // Picked last, so adding it didn't change any other seeded choice.
+    super: pickSuper(cfg, rng, playStart, playEnd),
     results: null,
   };
+}
+
+/** When the Chairman's Seat flashes: a seeded moment after the first `superAfterMs`, done 3 s before the end. */
+function pickSuper(cfg: Config, rng: Rng, playStart: number, playEnd: number): SuperOffer {
+  const first = playStart + cfg.superAfterMs;
+  const last = playEnd - cfg.superMs - 3_000;
+  const opensAt = Math.round(first + rng() * Math.max(0, last - first));
+  const closesAt = opensAt + cfg.superMs;
+  return { opensAt, closesAt, price: cfg.superPrice, state: last < first ? "gone" : "pending", buyer: null, guardUntil: 0 };
+}
+
+/** True while the Chairman's guards keep everyone away. */
+export function guarded(r: Round, id: string, now: number): boolean {
+  return r.super.buyer === id && now < r.super.guardUntil;
 }
 
 export function seatOf(r: Round, id: string): Seat | undefined {
@@ -173,6 +210,7 @@ export function parseAction(data: unknown): Action | null {
   if (d.t === "bid" && typeof d.amount === "number" && Number.isSafeInteger(d.amount) && d.amount > 0) {
     return { t: "bid", amount: d.amount };
   }
+  if (d.t === "super") return { t: "super" };
   if (d.t === "react" && typeof d.r === "string" && (REACTIONS as readonly string[]).includes(d.r)) {
     return { t: "react", r: d.r };
   }
@@ -203,6 +241,7 @@ export function act(r: Round, seatId: string, a: Action, now: number): ActResult
     if (!to) return fail("NO_SUCH_PERSON");
     if (to.id === s.id) return fail("SELF");
     if (to.away) return fail("AWAY");
+    if (guarded(r, to.id, now)) return fail("GUARDED");
     const same = s.streakTo === to.id;
     if (item && same && s.streakN >= r.cfg.cap) return fail("CAP_REACHED");
     if (!item && same && s.sprayRun + amount > r.cfg.sprayCap) return fail("SPRAY_CAP");
@@ -228,6 +267,19 @@ export function act(r: Round, seatId: string, a: Action, now: number): ActResult
     return { ok: true, events };
   }
 
+  if (a.t === "super") {
+    const o = r.super;
+    if (o.state !== "open" || now >= o.closesAt) return fail("NO_SUPER");
+    if (available(r, s) < o.price) return fail("NOT_ENOUGH");
+    s.bag -= o.price;
+    s.burned += o.price;
+    o.state = "sold";
+    o.buyer = s.id;
+    o.guardUntil = now + r.cfg.guardMs;
+    events.push({ k: "super", state: "sold", buyer: s.id, price: o.price, until: o.guardUntil });
+    return { ok: true, events };
+  }
+
   if (a.t === "bid") {
     const auction = openAuction(r);
     if (!auction) return fail("NO_AUCTION");
@@ -250,6 +302,18 @@ export function biggestBag(r: Round): Seat | undefined {
   const byRecency = tied.filter((s) => s.recvSeq === latest);
   if (byRecency.length === 1 || latest > 0) return byRecency[0];
   return pick(mulberry32(r.seed ^ 0x5bd1e995), byRecency);
+}
+
+/** Who holds the smallest bag, never the loser. Ties: whoever gave away more; then a seeded pick. */
+export function smallestBag(r: Round, loserId: string | null): Seat | undefined {
+  const pool = r.seats.filter((s) => s.id !== loserId);
+  if (!pool.length) return undefined;
+  const low = Math.min(...pool.map((s) => s.bag));
+  const tied = pool.filter((s) => s.bag === low);
+  const most = Math.max(...tied.map((s) => s.given));
+  const generous = tied.filter((s) => s.given === most);
+  if (generous.length === 1) return generous[0];
+  return pick(mulberry32(r.seed ^ 0x1b873593), generous);
 }
 
 export function setPresent(r: Round, id: string, present: boolean, now: number): GameEvent[] {
@@ -314,13 +378,28 @@ export function tick(r: Round, now: number, rng?: Rng): GameEvent[] {
       }
       if (a.state === "open" && now >= a.closesAt) ev.push(closeAuction(r, a));
     }
+    const o = r.super;
+    if (o.state === "pending" && now >= o.opensAt && now < o.closesAt) {
+      o.state = "open";
+      ev.push({ k: "super", state: "open", buyer: null, price: o.price, until: o.closesAt });
+    }
+    if ((o.state === "open" && now >= o.closesAt) || (o.state === "pending" && now >= o.closesAt)) {
+      const was = o.state;
+      o.state = "gone";
+      if (was === "open") ev.push({ k: "super", state: "gone", buyer: null, price: o.price, until: o.closesAt });
+    }
     if (now >= r.playEnd) {
       for (const a of r.auctions) if (a.state === "open") ev.push(closeAuction(r, a));
       for (const a of r.auctions) if (a.state === "pending") a.state = "closed";
+      if (r.super.state === "open" || r.super.state === "pending") r.super.state = "gone";
       const loser = biggestBag(r)!;
       r.loserId = loser.id;
+      const winner = smallestBag(r, loser.id);
+      r.winnerId = winner?.id ?? null;
       r.phase = "voting";
-      ev.push({ k: "lost", seat: loser.id, bag: loser.bag }, { k: "phase", phase: "voting" });
+      ev.push({ k: "lost", seat: loser.id, bag: loser.bag });
+      if (winner) ev.push({ k: "won", seat: winner.id, bag: winner.bag });
+      ev.push({ k: "phase", phase: "voting" });
       const vr = rng ?? mulberry32(r.seed ^ 0x27d4eb2d);
       for (const b of r.seats.filter((s) => s.bot)) {
         const target = pick(vr, r.seats.filter((s) => s.id !== b.id));
@@ -359,6 +438,7 @@ export function vote(r: Round, voterId: string, forId: string): { ok: true } | {
 
 export function results(r: Round): Results {
   const loser = r.seats.find((s) => s.id === r.loserId) ?? biggestBag(r)!;
+  const winner = r.seats.find((s) => s.id === r.winnerId) ?? smallestBag(r, loser.id) ?? loser;
   const tally: Record<string, number> = {};
   for (const t of Object.values(r.votes)) tally[t] = (tally[t] ?? 0) + 1;
   const topVotes = Math.max(0, ...Object.values(tally));
@@ -367,6 +447,9 @@ export function results(r: Round): Results {
   return {
     loserId: loser.id,
     loserBag: loser.bag,
+    winnerId: winner.id,
+    winnerBag: winner.bag,
+    chairmanId: r.super.buyer,
     generousId: generous?.id ?? null,
     generousGiven: maxGiven,
     funniestIds: topVotes > 0 ? r.seats.filter((s) => tally[s.id] === topVotes).map((s) => s.id) : [],

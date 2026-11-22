@@ -149,7 +149,7 @@ export class RoundRunner {
     const r = this.round.results;
     this.d.log("round_finished", {
       round: this.id, kind: this.meta.kind, humans: [...this.humans.keys()],
-      loser: r?.loserId ?? null, funniest: r?.funniestIds ?? [], generous: r?.generousId ?? null,
+      loser: r?.loserId ?? null, winner: r?.winnerId ?? null, chairman: r?.chairmanId ?? null, funniest: r?.funniestIds ?? [], generous: r?.generousId ?? null,
       burned: r?.burned ?? 0, adds: this.added.length,
     });
   }
@@ -210,7 +210,7 @@ export class RoundRunner {
     const v = this.view(now);
     this.send({
       t: "ev", v: ++this.v, now, ev: this.pending, added: this.newAdds,
-      phase: v.phase, lead: v.lead, loserId: v.loserId, auction: v.auction, auctionsLeft: v.auctionsLeft, voted: v.voted,
+      phase: v.phase, lead: v.lead, loserId: v.loserId, winnerId: v.winnerId, super: v.super, auction: v.auction, auctionsLeft: v.auctionsLeft, voted: v.voted,
       seats: v.seats.map((s) => ({ id: s.id, bag: s.bag, given: s.given, away: s.away, streakTo: s.streakTo, streakN: s.streakN, sprayRun: s.sprayRun })),
     }, now);
     this.pending = [];

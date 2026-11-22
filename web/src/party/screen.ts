@@ -17,7 +17,7 @@ const clock = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 const notReal = () => h("p", { class: "p-notreal" }, "₦ here is play money. It's not real.");
-const SHORT: Record<ItemId, string> = { jollof: "Jollof", chain: "Chain", danfo: "Danfo", duplex: "Duplex", jet: "Jet" };
+const SHORT: Record<ItemId, string> = { jollof: "Jollof", chain: "Chain", danfo: "Danfo", gen: "Gen", gwagon: "G-Wagon", duplex: "Duplex", yacht: "Yacht", jet: "Jet" };
 const COACH_KEY = "owambe.coached";
 
 interface Tick {
@@ -35,6 +35,7 @@ interface Tick {
 export function partyScreen(ctx: Ctx, game: Game): () => void {
   const me = game.me;
   const party = new Party(() => music.beat());
+  party.gameNow = () => game.now();
   const stage = getStage();
 
   const root = h("section", { class: "party" });
@@ -105,16 +106,18 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     const label = s.id === me.id ? "You" : first(s.name);
     const picked = (r.phase === "playing" && party.target === s.id) || (r.phase === "voting" && myVote === s.id);
     const coach = !coached && r.phase === "playing" && !party.target && s.id === coachTarget(r);
-    const text = `${label}|${s.bag}|${s.bot}|${r.lead === s.id}|${s.away}|${r.phase}|${picked}|${coach}`;
+    const chair = r.super?.buyer === s.id;
+    const text = `${label}|${s.bag}|${s.bot}|${r.lead === s.id}|${s.away}|${r.phase}|${picked}|${coach}|${chair}|${isGuarded(s.id)}`;
     if (text !== t.text) {
       t.text = text;
-      t.name.textContent = `${r.lead === s.id && (r.phase === "playing" || r.phase === "ready") ? "👑 " : ""}${label}${s.bot ? " · bot" : ""}`;
+      t.name.textContent = `${r.lead === s.id && (r.phase === "playing" || r.phase === "ready") ? "👑 " : ""}${chair ? "🪑 " : ""}${label}${s.bot ? " · bot" : ""}`;
       t.bag.textContent = s.away ? "stepped out" : r.phase === "voting" ? (picked ? "your vote" : "tap to vote") : naira(s.bag);
       t.el.classList.toggle("lead", r.lead === s.id && r.phase === "playing");
       t.el.classList.toggle("me", s.id === me.id);
       t.el.classList.toggle("away", s.away);
       t.el.classList.toggle("picked", picked);
       t.el.classList.toggle("coach", coach);
+      t.el.classList.toggle("guarded", r.phase === "playing" && isGuarded(s.id));
       t.el.style.setProperty("--c", party.colour(s.id));
       t.el.setAttribute("aria-label", s.id === me.id ? "You" : `${s.name}, ${naira(s.bag)}${picked ? ", picked" : ""}`);
       t.el.disabled = s.id === me.id || s.away;
@@ -189,12 +192,26 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     return r.seats.filter((s) => s.id !== me.id && !s.away);
   }
 
+  const isGuarded = (id: string) => party.guarding(id);
+  const guardLeft = () => secs((round()?.super?.guardUntil ?? 0) - game.now());
+
+  /** The Chairman's Seat is flashing right now. */
+  const seatOpen = (r: PublicRound) => r.phase === "playing" && r.super?.state === "open" && game.now() < r.super.closesAt;
+
+  function buySeat() {
+    const r = round();
+    if (!r || !seatOpen(r)) return;
+    audio.unlock();
+    game.buySuper();
+    navigator.vibrate?.([20, 30, 40]);
+  }
+
   function canSpray(): string | null {
     const r = round();
     const mine = seat(me.id);
     if (!r || !mine || r.phase !== "playing") return null;
     const t = seat(party.target);
-    if (!t || t.away) return null;
+    if (!t || t.away || isGuarded(t.id)) return null;
     return t.id;
   }
 
@@ -206,6 +223,7 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     const to = canSpray();
     if (!to) {
       if (holdTimer) holdEnd();
+      else if (party.target && isGuarded(party.target)) pop(`The Chairman's guards won't let you near · ${guardLeft()}s`, "hint");
       else if (round()?.phase === "playing") pop("Pick someone first", "hint");
       return;
     }
@@ -320,6 +338,7 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
       e.preventDefault();
       cycle(1);
     }
+    else if (e.key === "c" || e.key === "C") buySeat();
     const n = Number(e.key);
     if (n >= 1 && n <= ITEMS.length) gift(ITEMS[n - 1]!.id);
   };
@@ -382,6 +401,11 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
       return h("p", { class: "p-stand danger" }, h("i", null),
         h("span", null, h("b", null, "You have the biggest bag"), over > 0 && next ? ` · ${naira(over)} over ${name(next.id)}` : " · give some away"));
     }
+    const low = Math.min(...others.map((s) => s.bag));
+    if (mine.bag <= low) {
+      return h("p", { class: "p-stand win" }, h("i", null),
+        h("span", null, h("b", null, "🏆 Smallest bag. You're winning"), low > mine.bag ? ` · ${naira(low - mine.bag)} under the next` : " · tied"));
+    }
     const leader = seat(r.lead);
     const gap = (leader?.bag ?? top) - mine.bag;
     const close = gap < 5e9;
@@ -417,6 +441,33 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     return h("div", { class: "p-center" },
       h("p", { class: "p-big", "data-n": String(n) }, n > 0 ? String(n) : "Oya!"),
       h("p", { class: "p-sub" }, "Biggest bag when the music stops loses."));
+  }
+
+  /** The Chairman's Seat: a big gold button that drains in 2 seconds. */
+  function seatFlash(r: PublicRound, mine: PublicSeat | undefined) {
+    if (!seatOpen(r) || !mine) return null;
+    const o = r.super!;
+    const held = r.auction?.high?.seat === me.id ? r.auction.high.amount : 0;
+    const can = mine.bag - held >= o.price;
+    const left = Math.max(0, o.closesAt - game.now());
+    return h("div", { class: "p-seat-wrap" },
+      h("button", {
+        class: `p-seat${can ? "" : " cant"}`, style: { "--f": String(left / 2000) }, onclick: buySeat,
+        "aria-label": `The Chairman's Seat, ${naira(o.price)}. ${can ? "Tap to take it" : "Your bag can't cover it"}`,
+      },
+        h("span", { class: "p-seat-emoji" }, "🪑"),
+        h("b", null, "The Chairman's Seat"),
+        h("span", { class: "p-seat-price" }, naira(o.price)),
+        h("small", null, can ? "Tap! First one gets it · nobody can spray you for 30s" : "Your bag can't cover it"),
+        h("i", { class: "p-seat-bar" })));
+  }
+
+  function guardBanner(r: PublicRound) {
+    const id = r.super?.buyer;
+    if (!id || r.phase !== "playing" || !isGuarded(id)) return null;
+    return h("p", { class: `p-guard${id === me.id ? " mine" : ""}` }, "🪑 ",
+      h("b", null, id === me.id ? "You're the Chairman." : `${name(id)} is the Chairman.`),
+      ` Guarded for ${guardLeft()}s`);
   }
 
   function finalCount(r: PublicRound) {
@@ -464,13 +515,15 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     }
     const used = sprayedOn(r, mine, target.id);
     const frac = used / r.sprayCap;
+    const guardedNow = isGuarded(target.id);
     return h("div", { class: "p-target" },
       h("button", { class: "p-step", "aria-label": "Previous person", onclick: () => cycle(-1) }, "‹"),
       h("div", { class: "p-who" },
         dot(target.id),
         h("div", null,
           h("b", null, `${r.lead === target.id ? "👑 " : ""}${first(target.name)}`, h("span", null, ` ${naira(target.bag)}`)),
-          h("small", null, frac >= 1 - r.sprayAmount / r.sprayCap + 1e-9
+          h("small", null, guardedNow ? `🪑 Chairman's guards · back in ${guardLeft()}s`
+            : frac >= 1 - r.sprayAmount / r.sprayCap + 1e-9
             ? "Sprayed plenty. Pick someone else"
             : used ? `Sprayed ${naira(used)} of ${naira(r.sprayCap)} in a row` : "Flick up on the floor, or hold Spray"),
           h("i", { class: "p-meter", style: { "--f": String(Math.min(1, frac)) } }))),
@@ -482,7 +535,7 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
 
   function tray(r: PublicRound, mine: PublicSeat) {
     const t = seat(party.target);
-    const target = t && !t.away ? t : undefined;
+    const target = t && !t.away && !isGuarded(t.id) ? t : undefined;
     const held = r.auction?.high?.seat === me.id ? r.auction.high.amount : 0;
     const spendable = mine.bag - held;
     const playing = r.phase === "playing";
@@ -544,30 +597,37 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     resultsShownAt ||= performance.now();
     if (performance.now() - resultsShownAt < 1800) return null;
     const loser = seat(res.loserId)!;
+    const winner = seat(res.winnerId)!;
     const mine = seat(me.id);
-    const rank = 1 + res.standings.findIndex((s) => s.id === me.id);
+    // Smallest bag first: 1st is the winner, last is the loser.
+    const order = [...res.standings].sort((a, b) => a.bag - b.bag || (a.id === res.winnerId ? -1 : b.id === res.winnerId ? 1 : 0));
+    const rank = 1 + order.findIndex((s) => s.id === me.id);
     const topBag = Math.max(1, ...res.standings.map((s) => s.bag));
     const humans = r.seats.filter((s) => game.state.humans.includes(s.id)).length;
     const lost = loser.id === me.id;
+    const won = winner.id === me.id;
     return h(
       "div",
       { class: "p-results" },
       h("div", { class: "p-results-body" },
         h("p", { class: "p-kicker" }, h("i", null), "Results"),
-        h("h2", { class: "p-title" }, lost ? "You lost!" : `${first(loser.name)} lost!`),
-        h("p", { class: "p-sub" }, `${lost ? "You were" : `${first(loser.name)} was`} left holding ${naira(loser.bag)} in play money.`),
+        h("h2", { class: "p-title" }, won ? "You won! 🏆" : lost ? "You lost!" : `${first(winner.name)} won!`),
+        h("div", { class: "p-duo" },
+          h("div", { class: "win" }, h("span", null, "🏆"), h("div", null, h("small", null, "Winner · smallest bag"), h("b", null, name(winner.id)), h("small", null, `${naira(winner.bag)} left`))),
+          h("div", { class: "lose" }, h("span", null, "😂"), h("div", null, h("small", null, "Loser · biggest bag"), h("b", null, name(loser.id)), h("small", null, `left holding ${naira(loser.bag)}`)))),
         mine
           ? h("div", { class: "p-stats" },
-              h("div", null, h("b", null, lost ? "Last" : rank === r.seats.length ? "1st" : ordinal(r.seats.length - rank + 1)), h("small", null, "your place")),
+              h("div", null, h("b", null, lost ? "Last" : ordinal(rank)), h("small", null, "your place")),
               h("div", null, h("b", null, naira(mine.given)), h("small", null, "you gave away")),
               h("div", null, h("b", null, String(mySprays)), h("small", null, mySprays === 1 ? "spray" : "sprays")))
           : null,
         h("ul", { class: "p-awards" },
           res.generousId ? h("li", null, h("span", null, "💸"), h("div", null, h("b", null, name(res.generousId)), h("small", null, `Chief Spender · gave ${naira(res.generousGiven)}`))) : null,
           res.funniestIds.length ? h("li", null, h("span", null, "🤣"), h("div", null, h("b", null, res.funniestIds.map(name).join(" & ")), h("small", null, "Funniest"))) : null,
-          res.burned ? h("li", null, h("span", null, "🔨"), h("div", null, h("b", null, naira(res.burned)), h("small", null, "Gone in the MC's auctions"))) : null),
+          res.chairmanId ? h("li", null, h("span", null, "🪑"), h("div", null, h("b", null, name(res.chairmanId)), h("small", null, `Chairman of the day · paid ${naira(r.super?.price ?? 0)}`))) : null,
+          res.burned ? h("li", null, h("span", null, "🔨"), h("div", null, h("b", null, naira(res.burned)), h("small", null, "Gone from the game"))) : null),
         h("ol", { class: "p-standings" },
-          res.standings.map((st) => h("li", { class: `${st.id === me.id ? "you" : ""}${st.id === res.loserId ? " lost" : ""}` },
+          order.map((st) => h("li", { class: `${st.id === me.id ? "you" : ""}${st.id === res.loserId ? " lost" : ""}${st.id === res.winnerId ? " won" : ""}` },
             dot(st.id),
             h("span", null, name(st.id), seat(st.id)?.bot ? h("small", null, " · bot") : null),
             h("b", null, naira(st.bag)),
@@ -582,7 +642,7 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
             : inZend && humans >= 2 && !posted
               ? h("button", { class: "pill ghost", onclick: async () => ((posted = await postToFeed(game, r)), schedule()) }, "Post to feed")
               : null,
-          h("button", { class: "pill ghost", onclick: () => shareResult(loser, me.id) }, "Share"),
+          h("button", { class: "pill ghost", onclick: () => shareResult(r, me.id) }, "Share"),
           h("button", { class: "pill ghost", onclick: () => ctx.go(ctx.me ? { kind: "home" } : { kind: "landing", room: null }) }, ctx.me ? "Home" : "Done"))),
     );
   }
@@ -678,7 +738,7 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     let body: (HTMLElement | null)[];
     if (r.phase === "ready" || r.phase === "playing") {
       // The MC's auction sits up top, over the canopy, so it never covers your own guest.
-      body = [topBar(r, mine), mine && r.auction ? auctionBar(r, mine) : null, readyCount(r), finalCount(r), mine ? tray(r, mine) : null];
+      body = [topBar(r, mine), guardBanner(r), mine && r.auction ? auctionBar(r, mine) : null, readyCount(r), finalCount(r), seatFlash(r, mine), mine ? tray(r, mine) : null];
     } else if (r.phase === "voting") body = voteView(r);
     else body = [resultsView(r)];
     paint(hud, h("div", { class: `p-hudwrap ${r.phase}` }, ...body));
@@ -710,18 +770,25 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     } else if (e.k === "auction") {
       if (e.state === "open") note(`🎤 The MC is selling: ${e.lot}`);
       else note(e.winner ? `🔨 ${name(e.winner)} won it. ${naira(e.amount)} gone` : "🔨 Nobody bid", e.winner === me.id);
+    } else if (e.k === "super") {
+      if (e.state === "open") note("🪑 The Chairman's Seat! First to tap gets it", true);
+      else if (e.state === "sold" && e.buyer) note(e.buyer === me.id ? `🪑 You're the Chairman! ${naira(e.price)} gone, and nobody can spray you for 30s` : `🪑 ${name(e.buyer)} took the Chairman's Seat. ${naira(e.price)} gone`, e.buyer === me.id);
+      else if (e.state === "gone") note("🪑 Nobody took the Chairman's Seat");
     } else if (e.k === "away") note(e.away ? `${name(e.seat)} stepped out` : `${name(e.seat)} is back`);
   }
 
   const offEvents = game.onEvents((ev) => {
     party.play(ev);
     for (const e of ev) {
+      // DJ Jollof pulls the song back when the room goes wild.
+      if ((e.k === "super" && e.state === "sold") || (e.k === "gift" && e.item === "jet")) music.hype("rewind");
       if (e.k === "react" && !muted.has(e.seat)) float(e.seat, e.r);
       if (e.k === "spray" && e.to === me.id) pop(`+${naira(e.amount)}`, "plus");
       if (e.k === "gift" && e.to === me.id) pop(`+${naira(e.amount)} ${ITEMS.find((i) => i.id === e.item)?.emoji ?? ""}`, "plus");
       narrate(e);
     }
   });
+  music.onSong = (title) => note(`🎧 DJ Jollof plays "${title}"`);
   const unsub = game.subscribe(schedule);
   const timer = setInterval(schedule, 250);
   stage.mount(root, view);
@@ -742,6 +809,7 @@ export function partyScreen(ctx: Ctx, game: Game): () => void {
     removeEventListener("pointerup", holdEnd);
     stage.unmount(view);
     document.body.classList.remove("in-party");
+    music.onSong = null;
     music.play("lobby");
     game.close();
   };

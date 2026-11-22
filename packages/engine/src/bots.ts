@@ -1,5 +1,5 @@
 import { ITEMS, REACTIONS } from "./config";
-import { type Action, act, available, type GameEvent, openAuction, type Round, type Seat } from "./round";
+import { type Action, act, available, type GameEvent, guarded, openAuction, type Round, type Seat } from "./round";
 import { pick, type Rng } from "./rng";
 
 /**
@@ -9,6 +9,12 @@ import { pick, type Rng } from "./rng";
  * - chaotic: anything, anyone.
  */
 export function botAction(r: Round, bot: Seat, rng: Rng, now: number): Action | null {
+  // The Chairman's Seat: bots react slower than a sharp human (0.7 s), and only grab it when
+  // they're holding a lot.
+  const o = r.super;
+  if (o.state === "open" && now - o.opensAt >= 700 && available(r, bot) >= o.price && bot.bag > r.cfg.startBag && rng() < 0.5) {
+    return { t: "super" };
+  }
   if (rng() < 0.1) return { t: "react", r: pick(rng, REACTIONS)! };
 
   const auction = openAuction(r);
@@ -40,7 +46,7 @@ export function botAction(r: Round, bot: Seat, rng: Rng, now: number): Action | 
   const sprayP = panic ? 0.15 : bot.style === "eager" ? 0.45 : bot.style === "sneaky" ? 0.3 : 0.4;
   if (spend >= r.cfg.sprayAmount && rng() < sprayP) {
     const canSpray = r.seats.filter(
-      (s) => s.id !== bot.id && !s.away && !(bot.streakTo === s.id && bot.sprayRun + r.cfg.sprayAmount > r.cfg.sprayCap),
+      (s) => s.id !== bot.id && !s.away && !guarded(r, s.id, now) && !(bot.streakTo === s.id && bot.sprayRun + r.cfg.sprayAmount > r.cfg.sprayCap),
     );
     const sorted = [...canSpray].sort((a, b) => b.bag - a.bag);
     // Mostly the biggest bag, but not always: a room where everyone sprays one person goes quiet fast.
@@ -49,7 +55,7 @@ export function botAction(r: Round, bot: Seat, rng: Rng, now: number): Action | 
   }
 
   const targets = r.seats.filter(
-    (s) => s.id !== bot.id && !s.away && !(bot.streakTo === s.id && bot.streakN >= r.cfg.cap),
+    (s) => s.id !== bot.id && !s.away && !guarded(r, s.id, now) && !(bot.streakTo === s.id && bot.streakN >= r.cfg.cap),
   );
   if (!targets.length) return null;
   const affordable = ITEMS.filter((i) => i.price <= spend);
@@ -70,7 +76,7 @@ export function botAction(r: Round, bot: Seat, rng: Rng, now: number): Action | 
     return { t: "gift", to: leader.id, item: affordable[affordable.length - 1]!.id };
   }
   if (bot.style === "sneaky") {
-    const mid = affordable.filter((i) => i.id === "danfo" || i.id === "duplex");
+    const mid = affordable.filter((i) => i.id === "danfo" || i.id === "gen" || i.id === "gwagon" || i.id === "duplex");
     return { t: "gift", to: pick(rng, targets)!.id, item: (pick(rng, mid) ?? affordable[affordable.length - 1]!).id };
   }
   return { t: "gift", to: pick(rng, targets)!.id, item: pick(rng, affordable)!.id };

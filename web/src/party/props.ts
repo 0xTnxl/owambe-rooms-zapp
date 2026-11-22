@@ -1,6 +1,6 @@
 import { ASO } from "@owambe/engine";
 import {
-  BoxGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, MeshLambertMaterial, Object3D, PlaneGeometry,
+  BoxGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, type Mesh, MeshLambertMaterial, Object3D, PlaneGeometry,
   type Scene, SphereGeometry, TorusGeometry, Vector3,
 } from "three";
 import * as sfx from "../audio/sfx";
@@ -113,9 +113,45 @@ function bus(): Group {
   return g;
 }
 
+/** A G-Wagon: black, boxy, chrome trim and a spare wheel on the back. */
+function gwagonBody(): Group {
+  const g = new Group();
+  const body = toon("#1c1b19");
+  const chrome = toon("#d9d6cf");
+  const glass = toon("#3a4a57");
+  const black = toon("#0f0f0e");
+  g.add(mesh(geo("gwbody", () => new BoxGeometry(0.48, 0.26, 0.92)), body, 0, 0.24, 0));
+  g.add(mesh(geo("gwcab", () => new BoxGeometry(0.44, 0.2, 0.58)), body, 0, 0.46, -0.06));
+  for (const x of [-0.222, 0.222]) g.add(mesh(geo("gwside", () => new BoxGeometry(0.01, 0.13, 0.5)), glass, x, 0.47, -0.06));
+  g.add(mesh(geo("gwwind", () => new BoxGeometry(0.4, 0.14, 0.01)), glass, 0, 0.47, 0.235));
+  g.add(mesh(geo("gwgrille", () => new BoxGeometry(0.4, 0.09, 0.01)), chrome, 0, 0.25, 0.462));
+  for (const x of [-0.16, 0.16]) g.add(mesh(geo("gwlamp", () => new CylinderGeometry(0.035, 0.035, 0.02, 12)), toon("#fff3c4"), x, 0.29, 0.465)).children.at(-1)!.rotateX(Math.PI / 2);
+  const spare = mesh(geo("gwspare", () => new CylinderGeometry(0.1, 0.1, 0.06, 16)), black, 0, 0.3, -0.49);
+  spare.rotation.x = Math.PI / 2;
+  g.add(spare);
+  const wheel = geo("wheel", () => new CylinderGeometry(0.09, 0.09, 0.07, 14));
+  for (const [x, z] of [[-0.23, 0.3], [0.23, 0.3], [-0.23, -0.3], [0.23, -0.3]] as const) {
+    const w = mesh(wheel, black, x, 0.09, z);
+    w.rotation.z = Math.PI / 2;
+    g.add(w);
+  }
+  const sh = blob(1.1);
+  sh.scale.set(0.72, 1.2, 1);
+  g.add(sh);
+  return g;
+}
+
 /** A danfo bus drives across the floor from behind the giver, honks at the other person, and leaves. */
 export function danfo(scene: Scene, from: Guest, to: Guest): Moment {
-  const g = bus();
+  return driveUp(scene, from, to, bus(), (pan) => sfx.honk(pan));
+}
+
+/** A G-Wagon pulls up next to them with a deep horn, then drives off. */
+export function gwagon(scene: Scene, from: Guest, to: Guest): Moment {
+  return driveUp(scene, from, to, gwagonBody(), (pan) => sfx.honk(pan, true));
+}
+
+function driveUp(scene: Scene, from: Guest, to: Guest, g: Group, horn: (pan: number) => void): Moment {
   const a = from.root.position.clone();
   const b = to.root.position.clone();
   const dir = b.clone().sub(a).setY(0);
@@ -138,7 +174,7 @@ export function danfo(scene: Scene, from: Guest, to: Guest): Moment {
         g.position.copy(stop);
         if (!honked) {
           honked = true;
-          sfx.honk(Math.max(-1, Math.min(1, stop.x / 4)));
+          horn(Math.max(-1, Math.min(1, stop.x / 4)));
         }
       } else g.position.lerpVectors(stop, end, ((t - 1.6) / 1.2) ** 2);
       g.position.y = Math.abs(Math.sin(t * 22)) * 0.012;
@@ -323,5 +359,144 @@ export function crown(): Group {
   }
   const gem = mesh(new SphereGeometry(0.025, 8, 6), toon("#ff4d1a"), 0, 0, 0.13);
   g.add(gem);
+  return g;
+}
+
+/** "I-better-pass-my-neighbour": a red generator drops beside them, chugs smoke, and a bulb lights. */
+export function generator(scene: Scene, to: Guest): Moment {
+  const g = new Group();
+  const red = toon("#c8392b");
+  const dark = toon("#2b2a27");
+  g.add(mesh(geo("genbody", () => new BoxGeometry(0.42, 0.3, 0.3)), red, 0, 0.21, 0));
+  g.add(mesh(geo("genframe", () => new BoxGeometry(0.46, 0.04, 0.34)), dark, 0, 0.38, 0));
+  g.add(mesh(geo("genpanel", () => new BoxGeometry(0.16, 0.1, 0.01)), toon("#e9e5da"), -0.08, 0.24, 0.152));
+  g.add(mesh(geo("genpipe", () => new CylinderGeometry(0.025, 0.025, 0.12, 8)), dark, 0.15, 0.44, -0.08));
+  for (const x of [-0.18, 0.18]) g.add(mesh(geo("genfoot", () => new BoxGeometry(0.05, 0.06, 0.32)), dark, x, 0.05, 0));
+  const bulb = mesh(geo("bulb", () => new SphereGeometry(0.06, 12, 8)), toon("#fff1a8"), 0, 0.95, 0);
+  bulb.visible = false;
+  g.add(bulb, blob(0.7));
+  const puffs: Mesh[] = [];
+  for (let i = 0; i < 6; i++) {
+    const p = mesh(geo("puff", () => new SphereGeometry(0.05, 10, 8)), toon("#bdb8ad"), 0.15, 0.5, -0.08);
+    p.visible = false;
+    puffs.push(p);
+    g.add(p);
+  }
+  const side = new Vector3(-0.7, 0, 0.15).applyAxisAngle(new Vector3(0, 1, 0), to.root.rotation.y);
+  g.position.copy(to.root.position).add(side);
+  g.rotation.y = to.root.rotation.y + 0.4;
+  scene.add(g);
+  let t = 0;
+  let landed = false;
+  return {
+    update(dt) {
+      t += dt;
+      const fall = clamp01(t / 0.35);
+      g.position.y = (1 - fall * fall) * 3;
+      if (fall >= 1 && !landed) {
+        landed = true;
+        sfx.thud();
+        sfx.rumble(2);
+        to.hit();
+      }
+      if (landed) {
+        // Chug: a shake, puffs of smoke, and the light comes on.
+        const k = t - 0.35;
+        g.children[0]!.position.x = Math.sin(k * 60) * 0.006;
+        bulb.visible = k > 0.4;
+        bulb.position.set(0, 0.95 + Math.sin(k * 3) * 0.02, 0);
+        puffs.forEach((p, i) => {
+          const life = (k * 1.4 + i / puffs.length) % 1;
+          p.visible = k > 0.1;
+          p.position.set(0.15 + life * 0.1, 0.5 + life * 0.6, -0.08);
+          p.scale.setScalar(0.6 + life * 1.8);
+        });
+      }
+      if (t > 2.5) g.scale.setScalar(Math.max(0.001, 1 - (t - 2.5) / 0.3));
+      if (t > 2.8) {
+        scene.remove(g);
+        return false;
+      }
+      return true;
+    },
+  };
+}
+
+/** A yacht sails across the floor behind them, on a splash of blue, and sounds its horn. */
+export function yacht(scene: Scene, to: Guest): Moment {
+  const g = new Group();
+  const white = toon(PAPER);
+  const hull = mesh(geo("hull", () => new CylinderGeometry(0.36, 0.22, 0.22, 4, 1).rotateY(Math.PI / 4)), white, 0, 0.16, 0);
+  hull.scale.set(0.9, 1, 2.6);
+  g.add(hull);
+  g.add(mesh(geo("yband", () => new BoxGeometry(0.5, 0.04, 1.1)), toon("#1f3a93"), 0, 0.2, 0));
+  g.add(mesh(geo("ycab", () => new BoxGeometry(0.34, 0.18, 0.5)), white, 0, 0.36, -0.05));
+  g.add(mesh(geo("ywin", () => new BoxGeometry(0.35, 0.06, 0.4)), toon("#3a4a57"), 0, 0.38, -0.03));
+  g.add(mesh(geo("ytop", () => new BoxGeometry(0.22, 0.1, 0.26)), white, 0, 0.5, -0.1));
+  const water = mesh(geo("water", () => new CylinderGeometry(0.9, 0.9, 0.02, 28)), toon("#7fc3e6"), 0, 0.075, 0);
+  const foam = mesh(geo("foam", () => new TorusGeometry(0.88, 0.04, 6, 28)), white, 0, 0.09, 0);
+  foam.rotation.x = Math.PI / 2;
+  const sea = new Group();
+  sea.add(water, foam);
+  sea.position.copy(to.root.position);
+  sea.position.z -= 0.6;
+  sea.scale.setScalar(0.001);
+  const dir = new Vector3(1, 0, 0);
+  const start = sea.position.clone().addScaledVector(dir, -1.4);
+  const end = sea.position.clone().addScaledVector(dir, 1.4);
+  g.rotation.y = Math.PI / 2;
+  scene.add(sea, g);
+  sfx.foghorn();
+  let t = 0;
+  return {
+    update(dt) {
+      t += dt;
+      const k = clamp01(t / 2.4);
+      sea.scale.setScalar(Math.max(0.001, Math.sin(Math.PI * k) * 1.4));
+      g.position.lerpVectors(start, end, k);
+      g.position.y = Math.sin(t * 5) * 0.02;
+      g.rotation.z = Math.sin(t * 4) * 0.05;
+      if (t > 1 && t - dt <= 1) to.hit();
+      if (t > 2.5) {
+        scene.remove(g, sea);
+        return false;
+      }
+      return true;
+    },
+  };
+}
+
+/** The Chairman's Seat: a gold chair with a red cushion, for the moment it flashes. */
+export function chairmanSeat(): Group {
+  const g = new Group();
+  const gold = toon(GOLD);
+  g.add(mesh(geo("csSeat", () => new BoxGeometry(0.5, 0.08, 0.46)), gold, 0, 0.42, 0));
+  g.add(mesh(geo("csCush", () => new BoxGeometry(0.44, 0.06, 0.4)), toon("#c8553d"), 0, 0.49, 0));
+  g.add(mesh(geo("csBack", () => new BoxGeometry(0.5, 0.7, 0.07)), gold, 0, 0.8, -0.2));
+  g.add(mesh(geo("csTop", () => new SphereGeometry(0.07, 12, 8)), toon("#ff4d1a"), 0, 1.2, -0.2));
+  for (const [x, z] of [[-0.21, 0.19], [0.21, 0.19], [-0.21, -0.19], [0.21, -0.19]] as const) {
+    g.add(mesh(geo("csLeg", () => new CylinderGeometry(0.03, 0.025, 0.4, 8)), gold, x, 0.2, z));
+  }
+  const ring = mesh(geo("csRing", () => new TorusGeometry(0.5, 0.025, 8, 40)), toon(GOLD), 0, 0.08, 0);
+  ring.rotation.x = Math.PI / 2;
+  ring.name = "ring";
+  g.add(ring, blob(0.9));
+  return g;
+}
+
+/** A gold sash over the shoulder, worn by the Chairman. */
+export function sash(): Mesh {
+  const m = mesh(geo("sash", () => new TorusGeometry(0.2, 0.025, 6, 30)), toon(GOLD), 0, 0.2, 0.01);
+  m.scale.set(1, 1.5, 0.95);
+  m.rotation.set(0, 0, 0.7);
+  return m;
+}
+
+/** The winner's podium: a gold step with a 1 on it. */
+export function podium(): Group {
+  const g = new Group();
+  g.add(mesh(geo("podium", () => new CylinderGeometry(0.42, 0.46, 0.3, 28)), toon(GOLD), 0, 0.15, 0));
+  g.add(mesh(geo("podiumTop", () => new CylinderGeometry(0.43, 0.43, 0.03, 28)), toon(PAPER), 0, 0.315, 0));
+  g.add(blob(1.1));
   return g;
 }

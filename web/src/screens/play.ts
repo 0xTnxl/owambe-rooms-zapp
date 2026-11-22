@@ -181,6 +181,10 @@ export function play(ctx: Ctx, game: Game): () => void {
       h("ul", { class: "feed" }, game.state.feed.map((f) => h("li", null, f.text))),
       h("div", { class: "seats" }, r.seats.map((s) => seat(r, s, mine))),
       mine && r.auction ? auctionBar(r, mine) : null,
+      mine && r.super?.state === "open" && game.now() < r.super.closesAt
+        ? h("button", { class: "btn big seat-btn", disabled: mine.bag < r.super.price, onclick: () => game.buySuper() },
+            `🪑 The Chairman's Seat · ${naira(r.super.price)} · TAP!`)
+        : null,
       mine ? tray(r, mine) : null,
       h(
         "footer",
@@ -344,7 +348,7 @@ export function play(ctx: Ctx, game: Game): () => void {
     const name = (id: string) => (id === me.id ? "You" : first(r.seats.find((s) => s.id === id)?.name ?? ""));
     const humans = r.seats.filter((s) => isHuman(s.id)).length;
     // Share text can land in a Zend chat, next to real payments: no ₦ there.
-    const shareResult = () => shareLoser(loser, me.id);
+    const shareResult = () => shareLoser(r, me.id);
     return h(
       "section",
       { class: "screen results" },
@@ -353,12 +357,14 @@ export function play(ctx: Ctx, game: Game): () => void {
         { class: "loser" },
         h("div", { class: "boom" }, "😂"),
         avatar(loser, 72),
-        h("h2", null, loser.id === me.id ? "You lost!" : `${first(loser.name)} lost!`),
+        h("h2", null, res.winnerId === me.id ? "You won! 🏆" : loser.id === me.id ? "You lost!" : `${first(loser.name)} lost!`),
         h("p", null, `Left holding ${naira(loser.bag)} in play money`),
       ),
       h(
         "div",
         { class: "awards" },
+        h("div", null, h("span", null, "🏆"), h("b", null, name(res.winnerId)), h("small", null, `Winner · smallest bag, ${naira(res.winnerBag)} left`)),
+        res.chairmanId ? h("div", null, h("span", null, "🪑"), h("b", null, name(res.chairmanId)), h("small", null, "Chairman of the day")) : null,
         res.generousId ? h("div", null, h("span", null, "💸"), h("b", null, name(res.generousId)), h("small", null, `Most generous · gave ${naira(res.generousGiven)}`)) : null,
         res.funniestIds.length ? h("div", null, h("span", null, "🤣"), h("b", null, res.funniestIds.map(name).join(" & ")), h("small", null, "Funniest")) : null,
         res.burned ? h("div", null, h("span", null, "🔨"), h("b", null, naira(res.burned)), h("small", null, "Burned in auctions")) : null,

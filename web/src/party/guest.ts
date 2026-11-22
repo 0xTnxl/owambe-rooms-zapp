@@ -111,6 +111,7 @@ export class Guest {
   private wad: Mesh | null = null;
   private paddle: Group | null = null;
   private shadow: Mesh;
+  private worn = new Set<Object3D>();
 
   look!: Look;
   readonly target = new Vector3();
@@ -146,6 +147,8 @@ export class Guest {
     this.wad = null;
     this.paddle = null;
     this.wobble = null;
+    // Clearing the torso dropped anything worn; put it back after the rebuild.
+    queueMicrotask(() => this.worn.forEach((o) => this.torso.add(o)));
 
     const bw = BODY_W[look.body] ?? 1;
     const skinHex = SKIN[look.skin] ?? SKIN[4];
@@ -383,6 +386,12 @@ export class Guest {
       this.hand.remove(this.paddle);
       this.paddle = null;
     }
+  }
+
+  /** Puts something on the guest's body (a sash), so it moves with them. Survives outfit changes. */
+  wear(o: Object3D): void {
+    this.worn.add(o);
+    this.torso.add(o);
   }
 
   sprayed(): void {

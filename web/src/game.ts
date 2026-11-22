@@ -36,6 +36,8 @@ export interface Game {
   now(): number;
   gift(to: string, item: ItemId): void;
   spray(to: string): void;
+  /** Tap on the Chairman's Seat. */
+  buySuper(): void;
   bid(amount: number): void;
   react(r: string): void;
   vote(forId: string): Promise<boolean>;
@@ -50,6 +52,8 @@ export interface Game {
 const ERRORS: Record<string, string> = {
   CAP_REACHED: "That's 5 in a row to them. Gift someone else first.",
   SPRAY_CAP: "You've sprayed them plenty. Spray someone else first.",
+  GUARDED: "The Chairman's guards won't let you near. Try someone else.",
+  NO_SUPER: "Too slow! The Chairman's Seat is gone.",
   NOT_ENOUGH: "Your bag can't cover that.",
   AWAY: "They stepped out.",
   TOO_LOW: "Someone bid more. Go higher.",
@@ -73,6 +77,9 @@ function describe(e: GameEvent, name: (id: string) => string, me: string): strin
         : e.winner ? `🔨 ${who(e.winner)} won it for ${formatPlay(e.amount)}. Gone from the game!` : "🔨 Nobody bid.";
     case "bid":
       return `🔨 ${who(e.seat)} bid ${formatPlay(e.amount)}`;
+    case "super":
+      return e.state === "open" ? "🪑 The Chairman's Seat! First to tap gets it"
+        : e.state === "sold" ? `🪑 ${who(e.buyer!)} took the Chairman's Seat. ${formatPlay(e.price)} gone` : null;
     case "away":
       return e.away ? `${who(e.seat)} stepped out` : `${who(e.seat)} is back`;
     default:
@@ -194,6 +201,8 @@ export class OnlineGame extends Base implements Game {
       r.phase = f.phase as PublicRound["phase"];
       r.lead = f.lead as string | null;
       r.loserId = (f.loserId as string | null) ?? r.loserId;
+      r.winnerId = (f.winnerId as string | null) ?? r.winnerId;
+      r.super = (f.super as PublicRound["super"]) ?? r.super;
       r.auction = f.auction as PublicRound["auction"];
       r.auctionsLeft = f.auctionsLeft as number;
       r.voted = f.voted as string[];
@@ -240,6 +249,9 @@ export class OnlineGame extends Base implements Game {
   }
   spray(to: string) {
     this.send({ t: "spray", to });
+  }
+  buySuper() {
+    this.send({ t: "super" });
   }
   bid(amount: number) {
     this.send({ t: "bid", amount });
@@ -327,6 +339,9 @@ export class PracticeGame extends Base implements Game {
   }
   spray(to: string) {
     this.run({ t: "spray", to });
+  }
+  buySuper() {
+    this.run({ t: "super" });
   }
   bid(amount: number) {
     this.run({ t: "bid", amount });

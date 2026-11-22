@@ -1,4 +1,4 @@
-export type ItemId = "jollof" | "chain" | "danfo" | "duplex" | "jet";
+export type ItemId = "jollof" | "chain" | "danfo" | "gen" | "gwagon" | "duplex" | "yacht" | "jet";
 
 export interface Item {
   id: ItemId;
@@ -13,9 +13,19 @@ export const ITEMS: readonly Item[] = [
   { id: "jollof", name: "Plate of jollof", emoji: "🍛", price: 2_000_000 },
   { id: "chain", name: "Gold chain", emoji: "📿", price: 500_000_000 },
   { id: "danfo", name: "Danfo bus", emoji: "🚌", price: 1_000_000_000 },
+  { id: "gen", name: "Generator", emoji: "⚡", price: 1_000_000_000 },
+  { id: "gwagon", name: "G-Wagon", emoji: "🚙", price: 5_000_000_000 },
   { id: "duplex", name: "Lekki duplex", emoji: "🏠", price: 8_000_000_000 },
+  { id: "yacht", name: "Yacht", emoji: "🛥️", price: 10_000_000_000 },
   { id: "jet", name: "Private jet", emoji: "🛩️", price: 20_000_000_000 },
 ];
+
+/**
+ * The super item: flashes once a round, at a random moment, for 2 seconds. The first tap that
+ * can pay gets it. The price leaves the game, and the buyer becomes Chairman: nobody can spray or
+ * gift them for 30 seconds. A way for one sharp player to win.
+ */
+export const SUPER = { name: "The Chairman's Seat", emoji: "🪑" } as const;
 
 /** Face value of one note in a spray (a spray is `sprayAmount / NOTE_VALUE` notes). */
 export const NOTE_VALUE = 1_000_000;
@@ -55,6 +65,11 @@ export interface Config {
   auctionMs: number;
   minBid: number;
   bidStep: number;
+  /** The Chairman's Seat: its price, how long it flashes, the earliest it can appear, and how long the Chairman is guarded. */
+  superPrice: number;
+  superMs: number;
+  superAfterMs: number;
+  guardMs: number;
   /** A human out of the room this long is "away": frozen and can't be gifted. */
   awayMs: number;
   reactGapMs: number;
@@ -73,6 +88,10 @@ export const DEFAULT_CONFIG: Config = {
   auctionMs: 10_000,
   minBid: 1_000_000_000,
   bidStep: 500_000_000,
+  superPrice: 50_000_000_000,
+  superMs: 2_000,
+  superAfterMs: 10_000,
+  guardMs: 30_000,
   awayMs: 10_000,
   reactGapMs: 1_000,
 };

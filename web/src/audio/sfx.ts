@@ -123,17 +123,67 @@ export function tick(urgent: boolean): void {
   osc(ctx, "sine", urgent ? 1320 : 990, t, 0.06, env(ctx, audio.sfx, t, 0.18, 0.001, 0.05));
 }
 
-/** Danfo horn: pa-pam. */
-export function honk(pan = 0): void {
+/** Danfo horn: pa-pam. `deep`: the G-Wagon's single low blast. */
+export function honk(pan = 0, deep = false): void {
   const ctx = ready();
   if (!ctx) return;
   const out = panned(ctx, pan);
-  for (const at of [0, 0.22]) {
+  const hits = deep ? [0] : [0, 0.22];
+  for (const at of hits) {
     const t = ctx.currentTime + at;
-    const lp = filter(ctx, "lowpass", 1400, 1, env(ctx, out, t, 0.14, 0.01, 0.16));
-    osc(ctx, "square", 392, t, 0.18, lp);
-    osc(ctx, "square", 494, t, 0.18, lp);
+    const dur = deep ? 0.45 : 0.16;
+    const lp = filter(ctx, "lowpass", deep ? 900 : 1400, 1, env(ctx, out, t, 0.15, 0.01, dur));
+    osc(ctx, "square", deep ? 233 : 392, t, dur + 0.02, lp);
+    osc(ctx, "square", deep ? 294 : 494, t, dur + 0.02, lp);
   }
+}
+
+/** A generator starting up and chugging. */
+export function rumble(secs: number): void {
+  const ctx = ready();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.22, t + 0.25);
+  g.gain.setValueAtTime(0.22, t + secs - 0.3);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + secs);
+  g.connect(audio.sfx);
+  const lp = filter(ctx, "lowpass", 260, 2, g);
+  const o = osc(ctx, "sawtooth", 38, t, secs, lp);
+  const lfo = osc(ctx, "square", 9, t, secs, ctx.createGain());
+  lfo.disconnect();
+  const depth = ctx.createGain();
+  depth.gain.value = 10;
+  lfo.connect(depth).connect(o.frequency);
+}
+
+/** The yacht: one long, low ship's horn. */
+export function foghorn(): void {
+  const ctx = ready();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.2, t + 0.12);
+  g.gain.setValueAtTime(0.2, t + 0.9);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+  g.connect(audio.sfx);
+  const lp = filter(ctx, "lowpass", 600, 1.2, g);
+  for (const f of [110, 110.6, 165]) osc(ctx, "sawtooth", f, t, 1.3, lp);
+}
+
+/** The Chairman's Seat appears: a rising brass hit and a cymbal. */
+export function fanfare(): void {
+  const ctx = ready();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  [[0, [67, 71, 74]], [0.14, [72, 76, 79]]].forEach(([at, notes]) => {
+    const s = t + (at as number);
+    const lp = filter(ctx, "lowpass", 2400, 1, env(ctx, audio.sfx, s, 0.12, 0.02, 0.5));
+    for (const n of notes as number[]) osc(ctx, "sawtooth", midi(n), s, 0.55, lp);
+  });
+  noiseSrc(audio, t, 0.9, filter(ctx, "highpass", 6000, 0.7, env(ctx, audio.sfx, t, 0.18, 0.005, 0.8)));
 }
 
 /** A long whoosh that crosses the stereo field (the jet). */
@@ -228,4 +278,28 @@ export function riser(secs: number): void {
   bp.frequency.setValueAtTime(400, t);
   bp.frequency.exponentialRampToValueAtTime(7000, t + secs);
   noiseSrc(audio, t, secs + 0.2, bp);
+}
+
+/** The DJ's scratch, at audio time `at`: "wiki-wiki", or a long rewind that pulls the song back. */
+export function scratch(at: number, rewind = false): void {
+  const ctx = ready();
+  if (!ctx) return;
+  const t = Math.max(ctx.currentTime, at);
+  const dur = rewind ? 0.55 : 0.2;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.28, t + 0.01);
+  g.gain.setValueAtTime(0.28, t + dur - 0.04);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  g.connect(audio.sfx);
+  const bp = filter(ctx, "bandpass", 900, 3, g);
+  // The record going back and forth under the hand.
+  const moves = rewind ? 6 : 3;
+  for (let i = 0; i <= moves; i++) {
+    const at2 = t + (dur * i) / moves;
+    bp.frequency.linearRampToValueAtTime(i % 2 ? (rewind ? 300 + i * 60 : 2600) : (rewind ? 1600 - i * 120 : 600), at2);
+  }
+  noiseSrc(audio, t, dur, bp);
+  const o = osc(ctx, "sawtooth", rewind ? 520 : 300, t, dur, filter(ctx, "lowpass", 1800, 1, env(ctx, audio.sfx, t, 0.08, 0.005, dur)));
+  o.frequency.exponentialRampToValueAtTime(rewind ? 60 : 900, t + dur);
 }

@@ -25,12 +25,15 @@ export function inviteText(): string {
   return `Join my Owambe room 🎉 Everyone gets ${formatPlay(DEFAULT_CONFIG.startBag)} in play money (not real). Spend it before the music stops. Biggest bag loses.`;
 }
 
-export function resultText(loser: PublicSeat, me: string): string {
-  return `${loser.id === me ? "I" : first(loser.name)} lost Owambe Rooms, left holding ${formatPlay(loser.bag)} in play money (not real) 😂 Come and play.`;
+export function resultText(r: PublicRound, me: string): string {
+  const res = r.results!;
+  const who = (id: string, self: string) => (id === me ? self : first(r.seats.find((s) => s.id === id)?.name ?? "Someone"));
+  const loser = r.seats.find((s) => s.id === res.loserId)!;
+  return `${who(res.winnerId, "I")} won Owambe Rooms 🏆 and ${who(res.loserId, "I")} lost, left holding ${formatPlay(loser.bag)} in play money (not real) 😂 Come and play.`;
 }
 
-export async function shareResult(loser: PublicSeat, me: string): Promise<void> {
-  const out = await share(resultText(loser, me), appLink());
+export async function shareResult(r: PublicRound, me: string): Promise<void> {
+  const out = await share(resultText(r, me), appLink());
   if (out === "copied") toast("Link copied");
   if (out === "failed") toast("Couldn't share. Try again.");
 }
@@ -111,13 +114,14 @@ export async function chatWith(s: PublicSeat): Promise<void> {
 export async function postToFeed(game: Game, r: PublicRound): Promise<boolean> {
   const res = r.results!;
   const loser = r.seats.find((s) => s.id === res.loserId)!;
+  const winner = r.seats.find((s) => s.id === res.winnerId);
   const funny = res.funniestIds.map((id) => first(r.seats.find((s) => s.id === id)?.name ?? "")).filter(Boolean);
   try {
     await zend.postCard({
       interactionId: game.roundId, template: "result", placement: "feed", idempotencyKey: `${game.roundId}:feed:${game.me.id}`,
       slots: {
-        title: `${first(loser.name)} lost Owambe Rooms`.slice(0, 80),
-        subtitle: `Left holding ${formatPlay(loser.bag)} in play money.${funny.length ? ` Funniest: ${funny.join(", ")}.` : ""}`.slice(0, 140),
+        title: `${winner ? `${first(winner.name)} won, ` : ""}${first(loser.name)} lost Owambe Rooms`.slice(0, 80),
+        subtitle: `${first(loser.name)} was left holding ${formatPlay(loser.bag)} in play money.${funny.length ? ` Funniest: ${funny.join(", ")}.` : ""}`.slice(0, 140),
         emoji: "🎉",
         buttons: [{ label: "Play Owambe", action: "open_sheet", path: "/" }],
       },

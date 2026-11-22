@@ -6,7 +6,7 @@ import * as sfx from "../audio/sfx";
 import { Guest } from "./guest";
 import { damp, flat, GOLD, INK, mesh, PAGE, reducedMotion, toon } from "./kit";
 import { Notes } from "./notes";
-import { chain, Confetti, crown, danfo, duplex, jet, jollof, type Moment } from "./props";
+import { chain, chairmanSeat, Confetti, crown, danfo, duplex, generator, gwagon, jet, jollof, type Moment, podium, sash, yacht } from "./props";
 import type { View } from "./stage";
 import { FLOOR_R, Venue } from "./venue";
 
@@ -45,6 +45,16 @@ export class Party implements View {
   private targetRing: Mesh;
   private voteRing: Mesh;
   private throne = new Group();
+  private podium = podium();
+  /** The Chairman's Seat while it flashes, and when it rises / was taken (scene time). */
+  private seat = chairmanSeat();
+  private seatShownAt = -99;
+  private seatTakenAt = -99;
+  private seatBuyer: string | null = null;
+  private guards: Guest[] = [];
+  private chairman: string | null = null;
+  /** Game time (the server's clock in online rounds), for the Chairman's 30 s guard. */
+  gameNow: () => number = Date.now;
   private round: PublicRound | null = null;
   private me = "";
   private lead: string | null = null;
@@ -101,8 +111,13 @@ export class Party implements View {
     this.throne.add(mesh(new BoxGeometry(0.62, 0.9, 0.1), toon(GOLD), 0, 0.85, -0.25));
     this.throne.add(mesh(new BoxGeometry(0.66, 0.06, 0.6), toon("#c8553d"), 0, 0.44, 0));
     this.throne.visible = false;
-    this.throne.position.copy(CENTER).setZ(CENTER.z - 0.15);
-    this.scene.add(this.throne);
+    // Results: the loser's throne on the left, the winner's podium on the right.
+    this.throne.position.copy(CENTER).setZ(CENTER.z - 0.15).setX(-0.8);
+    this.podium.position.copy(CENTER).setZ(CENTER.z - 0.1).setX(0.8);
+    this.podium.visible = false;
+    this.seat.visible = false;
+    this.seat.position.copy(CENTER);
+    this.scene.add(this.throne, this.podium, this.seat);
   }
 
   resize(w: number, h: number): void {
@@ -196,6 +211,9 @@ export class Party implements View {
           if (e.item === "jollof") this.moments.push(jollof(this.scene, from, to));
           else if (e.item === "chain") this.moments.push(chain(this.scene, from, to));
           else if (e.item === "danfo") this.moments.push(danfo(this.scene, from, to));
+          else if (e.item === "gen") this.moments.push(generator(this.scene, to));
+          else if (e.item === "gwagon") this.moments.push(gwagon(this.scene, from, to));
+          else if (e.item === "yacht") this.moments.push(yacht(this.scene, to));
           else if (e.item === "duplex") {
             this.moments.push(duplex(this.scene, to));
             this.after(0.45, () => (this.shake = Math.max(this.shake, 0.18)));
@@ -236,6 +254,21 @@ export class Party implements View {
           sfx.trombone();
           break;
         }
+        case "super":
+          if (e.state === "open") {
+            this.seat.visible = true;
+            this.seatShownAt = this.t;
+            sfx.fanfare();
+            sfx.mic();
+          } else if (e.state === "sold" && e.buyer) {
+            this.seatTakenAt = this.t;
+            this.seatBuyer = e.buyer;
+            this.crownChairman(e.buyer);
+          } else if (e.state === "gone") {
+            this.seatTakenAt = this.t;
+            this.seatBuyer = null;
+          }
+          break;
         case "phase":
           if (e.phase === "results") this.ceremony();
           break;
@@ -245,11 +278,40 @@ export class Party implements View {
     }
   }
 
+  /** The Chairman: a gold sash, a burst of their money going up and away, and two bodyguards. */
+  private crownChairman(id: string): void {
+    const g = this.guests.get(id);
+    if (!g) return;
+    this.chairman = id;
+    g.wear(sash());
+    this.notes.burst(g.handPos(this.tmp), this.tmp2.copy(g.root.position).setY(6), 60, 0.9, true);
+    this.confetti.burst(g.headPos(this.tmp).setY(2), 120, 3.5);
+    sfx.airhorn();
+    sfx.cheer(1.3);
+    this.shake = Math.max(this.shake, 0.12);
+    const look = { skin: 6, body: 2, hair: 5, head: 0, outfit: 2, color: 11, accent: 11, extra: 1, dance: 3, print: 0 };
+    this.guards = [-1, 1].map((side) => {
+      const b = new Guest({ ...look, skin: side < 0 ? 6 : 7 });
+      b.root.position.copy(g.root.position).add(new Vector3(side * 4, 0, 3));
+      b.target.copy(g.root.position);
+      b.speed = 3.2;
+      b.root.userData.side = side;
+      this.scene.add(b.root);
+      return b;
+    });
+  }
+
   private ceremony(): void {
     const res = this.round?.results;
     if (!res) return;
     const loser = this.guests.get(res.loserId);
     this.throne.visible = true;
+    this.podium.visible = true;
+    const winner = this.guests.get(res.winnerId);
+    if (winner) {
+      winner.root.position.copy(this.podium.position);
+      this.after(0.6, () => this.confetti.burst(winner.headPos(this.tmp).setY(2.4), 160, 3.4));
+    }
     if (loser) {
       loser.root.position.copy(this.throne.position).setZ(this.throne.position.z + 0.05);
       this.notes.rain(this.throne.position, 140, 0.55, 3.2, 600);
@@ -325,10 +387,16 @@ export class Party implements View {
       const home = (s.id === this.me && this.myHome) || this.homes.get(s.id)!;
       const eng = this.engaged.get(s.id);
       if (phase === "results" || phase === "done") {
-        g.mood = res && s.id === res.loserId ? "sad" : res?.funniestIds.includes(s.id) || res?.generousId === s.id ? "joy" : "grin";
+        g.mood = res && s.id === res.loserId ? "sad" : res?.winnerId === s.id || res?.funniestIds.includes(s.id) || res?.generousId === s.id ? "joy" : "grin";
         if (res && s.id === res.loserId) {
           g.pose = "slump";
           g.target.copy(this.throne.position).setZ(this.throne.position.z + 0.05);
+          g.facing = 0;
+        } else if (res && s.id === res.winnerId) {
+          // On the podium: stand on top of it (0.33 up), arms up.
+          g.pose = "cheer";
+          g.target.copy(this.podium.position);
+          g.root.position.y = 0.27;
           g.facing = 0;
         } else {
           g.pose = res?.funniestIds.includes(s.id) || res?.generousId === s.id ? "cheer" : "dance";
@@ -434,7 +502,61 @@ export class Party implements View {
     this.notes.update(dt, t);
     this.confetti.update(dt, t);
     this.moments = this.moments.filter((m) => m.update(dt));
+    this.updateSeat(dt, t, beat);
     this.updateCamera(dt, t, phase);
+  }
+
+  /** The seat rising and spinning while it flashes; flying to the buyer or sinking; the guards. */
+  private updateSeat(dt: number, t: number, beat: number): void {
+    const s = this.seat;
+    if (s.visible) {
+      const since = t - this.seatShownAt;
+      const rise = Math.min(1, since / 0.25);
+      s.rotation.y += dt * 3;
+      const ring = s.getObjectByName("ring");
+      if (ring) ring.scale.setScalar(1 + Math.abs(Math.sin(t * 10)) * 0.25);
+      if (this.seatTakenAt > this.seatShownAt) {
+        const k = Math.min(1, (t - this.seatTakenAt) / 0.5);
+        const buyer = this.seatBuyer ? this.guests.get(this.seatBuyer) : undefined;
+        if (buyer) s.position.lerpVectors(CENTER, buyer.root.position, k).setY(Math.sin(Math.PI * k) * 1.2);
+        else s.position.set(CENTER.x, -k * 1.2, CENTER.z);
+        s.scale.setScalar(Math.max(0.001, 1 - k * 0.9));
+        if (k >= 1) s.visible = false;
+      } else {
+        s.position.set(CENTER.x, (rise - 1) * 1.2 + Math.sin(t * 6) * 0.04, CENTER.z);
+        s.scale.setScalar(1 + Math.sin(t * 14) * 0.04);
+      }
+    }
+    // Bodyguards: one each side of the Chairman, a step behind, until the guard ends; then off.
+    const boss = this.chairman ? this.guests.get(this.chairman) : undefined;
+    const on = Boolean(boss) && this.gameNow() < (this.round?.super?.guardUntil ?? 0) && this.round?.phase === "playing";
+    for (const b of this.guards) {
+      const side = b.root.userData.side as number;
+      if (on && boss) {
+        const a = boss.root.rotation.y;
+        b.target.set(
+          boss.root.position.x + Math.cos(a) * side * 0.55 - Math.sin(a) * 0.3,
+          0,
+          boss.root.position.z - Math.sin(a) * side * 0.55 - Math.cos(a) * 0.3,
+        );
+        b.pose = "idle";
+        if (!b.walking) b.facing = a;
+      } else {
+        b.target.set(side * 6, 0, 4);
+        b.pose = "idle";
+      }
+      b.update(dt, t, beat);
+      if (!on && Math.hypot(b.root.position.x - side * 6, b.root.position.z - 4) < 0.2) {
+        this.scene.remove(b.root);
+        b.root.visible = false;
+      }
+    }
+    this.guards = this.guards.filter((b) => b.root.visible);
+  }
+
+  /** True while the Chairman's guards are on duty. */
+  guarding(id: string): boolean {
+    return id === this.chairman && this.gameNow() < (this.round?.super?.guardUntil ?? 0);
   }
 
   private updateCamera(dt: number, t: number, phase: string): void {

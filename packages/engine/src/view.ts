@@ -16,6 +16,16 @@ export interface PublicSeat {
   gave: Record<string, number>;
 }
 
+/** The Chairman's Seat as pages see it: nothing until it appears, so nobody can time it. */
+export interface PublicSuper {
+  state: "open" | "sold" | "gone";
+  closesAt: number;
+  price: number;
+  buyer: string | null;
+  /** The Chairman is guarded until then (0 if nobody bought it). */
+  guardUntil: number;
+}
+
 export interface PublicAuction {
   idx: number;
   lot: string;
@@ -43,6 +53,8 @@ export interface PublicRound {
   lead: string | null;
   /** Set when play ends. */
   loserId: string | null;
+  winnerId: string | null;
+  super: PublicSuper | null;
   voted: string[];
   results: Results | null;
 }
@@ -62,6 +74,8 @@ export function publicView(r: Round, now: number, opts: { labelBots: boolean } =
     auctionsLeft: r.auctions.filter((x) => x.state !== "closed").length,
     lead: biggestBag(r)?.id ?? null,
     loserId: r.loserId,
+    winnerId: r.winnerId,
+    super: r.super.state === "pending" ? null : { state: r.super.state, closesAt: r.super.closesAt, price: r.super.price, buyer: r.super.buyer, guardUntil: r.super.guardUntil },
     voted: Object.keys(r.votes).filter((id) => !r.seats.find((s) => s.id === id)?.bot),
     results: r.results,
   };
