@@ -111,6 +111,7 @@ export function home(ctx: Ctx): () => void {
         h("button", { class: "pill ink", onclick: once(() => playOrToast(ctx, { mode: "public" })) }, "Play now"),
         h("button", { class: "pill ghost", onclick: once(() => playOrToast(ctx, {}, "/api/rooms")) }, "Start a room"),
         h("div", { class: "join" }, codeInput, h("button", { class: "pill ghost small", onclick: join }, "Join")),
+        h("button", { class: "pill ghost", onclick: () => ctx.go({ kind: "leaderboard" }) }, "👑 Owambe King of the week"),
         h("button", { class: "pill ghost", onclick: () => practice(ctx, me) }, "Practice with bots")),
       howTo(),
       playMoneyNote(),

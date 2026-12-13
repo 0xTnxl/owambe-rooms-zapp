@@ -90,3 +90,23 @@ export function errorText(e: unknown): string {
     default: return "That didn't go through. Try again.";
   }
 }
+
+
+export interface LeaderboardStanding {
+  rank: number;
+  player: string;
+  name: string;
+  wins: number;
+}
+
+/** What `GET /api/leaderboard` returns: one week of standings and its King. */
+export interface LeaderboardView {
+  weekStart: string;
+  crownsAt: string;
+  weekEnd: string;
+  standings: LeaderboardStanding[];
+  king: { player: string; name: string; wins: number; crowned: boolean } | null;
+}
+
+export const getLeaderboard = (signal?: AbortSignal) =>
+  api<LeaderboardView>("GET", "/api/leaderboard", undefined, signal);

@@ -8,6 +8,7 @@ import { FileLooks, type LookStore, PgLooks, validLook } from "./looks";
 import { AvoidStore, type Log } from "./store";
 import { type Claims, newSid, signToken, verifyToken } from "./token";
 import type { ZendPort } from "./zend";
+import { Leaderboard } from "./leaderboard";
 
 export interface App {
   router: Router;
@@ -25,7 +26,8 @@ export function createApp(deps: { cfg: ServerConfig; zend: ZendPort; dev: DevZen
   const avoid = new AvoidStore(cfg.dev ? null : cfg.dataDir);
   const looks: LookStore = deps.looks
     ?? (cfg.databaseUrl ? new PgLooks(cfg.databaseUrl, now, cfg.databaseCa) : new FileLooks(cfg.dataDir || null));
-  const rounds = new Rounds({ cfg, zend, log, now, looks });
+  const leaderboard = new Leaderboard(cfg.dataDir || null, now);
+  const rounds = new Rounds({ cfg, zend, log, now, looks, leaderboard });
   const match = new Matchmaker({
     cfg, zend, avoid, log, now,
     startRound: (p) => rounds.start(p),
@@ -164,6 +166,16 @@ export function createApp(deps: { cfg: ServerConfig; zend: ZendPort; dev: DevZen
     avoid.add(c.id, target);
     log("avoid", { round: r.id, from: c.id, target });
     return ok({ ok: true });
+  }));
+
+    // ── Leaderboard ────────────────────────────────────
+
+  /** `?week=2026-12-07` shows the week containing that date; no value means this week. */
+  router.on("GET", "/api/leaderboard", signedIn(60, (_c, req) => {
+    const q = req.query.get("week");
+    const at = q ? Date.parse(q) : now();
+    if (!Number.isFinite(at)) return err(400, "BAD_REQUEST", "week must be a date like 2026-12-07");
+    return ok(leaderboard.week(at));
   }));
 
   // ── Zend ────────────────────────────────────────────────────────────────
