@@ -92,21 +92,30 @@ export function errorText(e: unknown): string {
 }
 
 
+export type LeaderboardPeriod = "week" | "last" | "all";
+
 export interface LeaderboardStanding {
   rank: number;
   player: string;
   name: string;
+  avatar: string | null;
+  look: string | null;
   wins: number;
+  title: string;
 }
 
-/** What `GET /api/leaderboard` returns: one week of standings and its King. */
+/** What `GET /api/leaderboard` returns for one period. */
 export interface LeaderboardView {
-  weekStart: string;
-  crownsAt: string;
-  weekEnd: string;
+  period: LeaderboardPeriod;
+  weekStart: string | null;
+  crownsAt: string | null;
+  weekEnd: string | null;
   standings: LeaderboardStanding[];
+  you: LeaderboardStanding | null;
+  players: number;
+  avatars: number;
   king: { player: string; name: string; wins: number; crowned: boolean } | null;
 }
 
-export const getLeaderboard = (signal?: AbortSignal) =>
-  api<LeaderboardView>("GET", "/api/leaderboard", undefined, signal);
+export const getLeaderboard = (period: LeaderboardPeriod, signal?: AbortSignal) =>
+  api<LeaderboardView>("GET", `/api/leaderboard?period=${period}`, undefined, signal);

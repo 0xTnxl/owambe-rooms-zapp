@@ -158,7 +158,7 @@ export class RoundRunner {
     });
     // A win counts only for a human. Bots are never in `this.humans`.
     const human = r?.winnerId ? this.humans.get(r.winnerId) : undefined;
-    if (human) this.d.leaderboard?.record({ round: this.id, player: human.id, name: human.name, at: now });
+    if (human) this.d.leaderboard?.record({ round: this.id, player: human.id, name: human.name, avatar: human.avatar, at: now });
   }
 
   stop(): void {

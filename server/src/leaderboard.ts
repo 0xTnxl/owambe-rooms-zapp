@@ -6,6 +6,8 @@ export interface Win {
   round: string;
   player: string;
   name: string;
+  /** The player's profile photo link, if they have one. Older saved wins don't have it. */
+  avatar?: string | null;
   /** When the round finished, in milliseconds. */
   at: number;
 }
@@ -14,18 +16,28 @@ export interface Standing {
   rank: number;
   player: string;
   name: string;
+  avatar: string | null;
   wins: number;
+  /** The player's rank title, for example "Kábíyèsí" for the King. */
+  title: string;
 }
 
-export interface WeekBoard {
-  /** When this week starts. */
-  weekStart: string;
-  /** When this week's King is crowned. Wins after this moment are not counted. */
-  crownsAt: string;
-  /** When the next week starts. */
-  weekEnd: string;
+export type Period = "week" | "last" | "all";
+
+export interface Board {
+  period: Period;
+  /** Weekly boards only: when the week starts, when its King is crowned, when the next week starts. */
+  weekStart: string | null;
+  crownsAt: string | null;
+  weekEnd: string | null;
+  /** The top of the board (see BOARD_LIMIT). */
   standings: Standing[];
-  /** The Owambe Rooms King: the top of the week. `crowned` is true once the crowning time has passed. */
+  /** The player who asked, wherever they rank, or null if they have no wins in this period. */
+  you: Standing | null;
+  /** How many players are on this board. */
+  players: number;
+  /** How many ranks, from the top, show a 3D character. */
+  avatars: number;
   king: { player: string; name: string; wins: number; crowned: boolean } | null;
 }
 
@@ -44,6 +56,39 @@ const timeOfDay = (t: { hour: number; minute: number }) => t.hour * HOUR_MS + t.
 /** How long after a week starts its King is crowned. */
 const CROWN_AFTER_START_MS =
   ((CROWN.day - WEEK_START.day + 7) % 7) * DAY_MS + timeOfDay(CROWN) - timeOfDay(WEEK_START);
+
+/** How many players a board sends to the page. The asking player's own row is sent separately. */
+const BOARD_LIMIT = 50;
+
+/** Only this many players at the top of a board show a 3D character; everyone else shows their profile photo. */
+const AVATAR_TOP = 6;
+
+/** Below this many players on a board, everyone under the top titles gets the entry title. */
+const MIN_PLAYERS_FOR_LOWER_TITLES = 10;
+
+/** Titles for ranks 1 to 6, in order. */
+const TOP_TITLES = ["Kábíyèsí", "Ẹlẹ́nìyàn", "Ọ̀túnba", "Òsì", "Ìyálóde", "Balógun"];
+
+/** The first rung, and the title everyone below the top titles gets on a small board. */
+const ENTRY_TITLE = "Ẹ̀gbọ́n Adúgbò";
+
+/** Titles below the top six. A player gets the first one whose share of the board they fall within. */
+const LOWER_TITLES: { upTo: number; title: string }[] = [
+  { upTo: 0.2, title: "Baálẹ̀" },
+  { upTo: 0.35, title: "Mọ́gàjí" },
+  { upTo: 0.5, title: "Aṣíwájú" },
+  { upTo: 0.7, title: "Ọmọlúàbí" },
+  { upTo: 1, title: ENTRY_TITLE },
+];
+
+/** The title for a rank on a board with `players` ranked players. */
+export function titleFor(rank: number, players: number): string {
+  const top = TOP_TITLES[rank - 1];
+  if (top) return top;
+  if (players < MIN_PLAYERS_FOR_LOWER_TITLES) return ENTRY_TITLE;
+  const share = rank / players;
+  return LOWER_TITLES.find((t) => share <= t.upTo)?.title ?? ENTRY_TITLE;
+}
 
 /** The start of the week that contains `ms`, in Lagos time. */
 export function weekStartOf(ms: number): number {
@@ -67,8 +112,8 @@ function isWin(x: unknown): x is Win {
 
 /**
  * Who won rounds, kept in memory and in `wins.jsonl` (one JSON line per win, added to the end).
- * Raw wins are stored; weekly standings are worked out when asked, so a new kind of
- * board (monthly, all-time) needs no change to what is saved.
+ * Raw wins are stored; boards are worked out when asked, so a new kind of board needs no
+ * change to what is saved.
  */
 export class Leaderboard {
   private wins: Win[] = [];
@@ -112,21 +157,20 @@ export class Leaderboard {
     }
   }
 
-  /** The standings for the week containing `at` (default: this week). */
-  week(at: number = this.now()): WeekBoard {
-    const start = weekStartOf(at);
-    const crownsAt = start + CROWN_AFTER_START_MS;
-    const end = start + 7 * DAY_MS;
-    const byPlayer = new Map<string, { name: string; wins: number; last: number }>();
+  /** Everyone with a win between `from` (included) and `to` (excluded), ranked, with titles. */
+  private standings(from: number, to: number): Standing[] {
+    const byPlayer = new Map<string, { name: string; avatar: string | null; wins: number; last: number }>();
     for (const w of this.wins) {
-            if (w.at < start || w.at >= crownsAt) continue;
+      if (w.at < from || w.at >= to) continue;
       const p = byPlayer.get(w.player);
-      if (!p) byPlayer.set(w.player, { name: w.name, wins: 1, last: w.at });
+      if (!p) byPlayer.set(w.player, { name: w.name, avatar: w.avatar ?? null, wins: 1, last: w.at });
       else {
         p.wins += 1;
         if (w.at >= p.last) {
+          // Show the player's latest name and photo.
           p.last = w.at;
           p.name = w.name;
+          p.avatar = w.avatar ?? null;
         }
       }
     }
@@ -134,14 +178,35 @@ export class Leaderboard {
     const rows = [...byPlayer.entries()]
       .map(([player, p]) => ({ player, ...p }))
       .sort((a, b) => b.wins - a.wins || a.last - b.last);
-    const standings: Standing[] = rows.map((r, i) => ({ rank: i + 1, player: r.player, name: r.name, wins: r.wins }));
-    const top = standings[0];
+    return rows.map((r, i) => ({
+      rank: i + 1, player: r.player, name: r.name, avatar: r.avatar, wins: r.wins, title: titleFor(i + 1, rows.length),
+    }));
+  }
+
+  /** The board for "this week", "last week" or "all time", as seen by `viewer`. */
+  board(period: Period, viewer: string | null = null, at: number = this.now()): Board {
+    let all: Standing[];
+    let weekly: { start: number; crownsAt: number; end: number } | null = null;
+    if (period === "all") {
+      all = this.standings(0, Infinity);
+    } else {
+      const start = weekStartOf(period === "last" ? at - 7 * DAY_MS : at);
+      weekly = { start, crownsAt: start + CROWN_AFTER_START_MS, end: start + 7 * DAY_MS };
+      all = this.standings(start, weekly.crownsAt);
+    }
+    const top = all[0];
     return {
-      weekStart: new Date(start).toISOString(),
-      crownsAt: new Date(crownsAt).toISOString(),
-      weekEnd: new Date(end).toISOString(),
-      standings,
-      king: top ? { player: top.player, name: top.name, wins: top.wins, crowned: this.now() >= crownsAt } : null,
-  };
+      period,
+      weekStart: weekly ? new Date(weekly.start).toISOString() : null,
+      crownsAt: weekly ? new Date(weekly.crownsAt).toISOString() : null,
+      weekEnd: weekly ? new Date(weekly.end).toISOString() : null,
+      standings: all.slice(0, BOARD_LIMIT),
+      you: viewer ? (all.find((s) => s.player === viewer) ?? null) : null,
+      players: all.length,
+      avatars: AVATAR_TOP,
+      king: top
+        ? { player: top.player, name: top.name, wins: top.wins, crowned: weekly ? this.now() >= weekly.crownsAt : false }
+        : null,
+    };
   }
 }
