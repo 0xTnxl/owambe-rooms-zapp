@@ -8,6 +8,8 @@ import type { Log } from "./store";
 import type { Player } from "./token";
 import type { LookStore } from "./looks";
 import type { RoomIO, ZendPort } from "./zend";
+import type { Leaderboard } from "./leaderboard"; // For the leaderboard.
+
 
 export interface Seated extends Player {
   sid: string;
@@ -20,6 +22,8 @@ interface Deps {
   now: () => number;
   /** Players' saved outfits. Optional: without it everyone gets an outfit picked from their id. */
   looks?: LookStore;
+  /** Counts human round wins. Optional so tests can run without it. */
+  leaderboard?: Leaderboard;
 }
 
 /** Zend allows 20 frames a second per connection; stay under it. */
@@ -152,6 +156,9 @@ export class RoundRunner {
       loser: r?.loserId ?? null, winner: r?.winnerId ?? null, chairman: r?.chairmanId ?? null, funniest: r?.funniestIds ?? [], generous: r?.generousId ?? null,
       burned: r?.burned ?? 0, adds: this.added.length,
     });
+    // A win counts only for a human. Bots are never in `this.humans`.
+    const human = r?.winnerId ? this.humans.get(r.winnerId) : undefined;
+    if (human) this.d.leaderboard?.record({ round: this.id, player: human.id, name: human.name, avatar: human.avatar, at: now });
   }
 
   stop(): void {

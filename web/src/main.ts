@@ -12,6 +12,7 @@ import { h, toast } from "./h";
 import { home, landing, playOrToast } from "./screens/home";
 import { lobby } from "./screens/lobby";
 import { play } from "./screens/play";
+import { leaderboard } from "./screens/leaderboard";
 import { code, inZend, zend } from "./zend";
 
 const root = document.getElementById("app")!;
@@ -37,6 +38,9 @@ const ctx: Ctx = {
         break;
       case "lobby":
         cleanup = lobby(ctx, s.lobby);
+        break;
+      case "leaderboard":
+        cleanup = leaderboard(ctx);
         break;
       case "play":
         cleanup = play(ctx, s.game);

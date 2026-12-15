@@ -8,6 +8,7 @@ import { FileLooks, type LookStore, PgLooks, validLook } from "./looks";
 import { AvoidStore, type Log } from "./store";
 import { type Claims, newSid, signToken, verifyToken } from "./token";
 import type { ZendPort } from "./zend";
+import { Leaderboard, type Standing } from "./leaderboard";
 
 export interface App {
   router: Router;
@@ -25,7 +26,8 @@ export function createApp(deps: { cfg: ServerConfig; zend: ZendPort; dev: DevZen
   const avoid = new AvoidStore(cfg.dev ? null : cfg.dataDir);
   const looks: LookStore = deps.looks
     ?? (cfg.databaseUrl ? new PgLooks(cfg.databaseUrl, now, cfg.databaseCa) : new FileLooks(cfg.dataDir || null));
-  const rounds = new Rounds({ cfg, zend, log, now, looks });
+  const leaderboard = new Leaderboard(cfg.dataDir || null, now);
+  const rounds = new Rounds({ cfg, zend, log, now, looks, leaderboard });
   const match = new Matchmaker({
     cfg, zend, avoid, log, now,
     startRound: (p) => rounds.start(p),
@@ -164,6 +166,30 @@ export function createApp(deps: { cfg: ServerConfig; zend: ZendPort; dev: DevZen
     avoid.add(c.id, target);
     log("avoid", { round: r.id, from: c.id, target });
     return ok({ ok: true });
+  }));
+
+    // ── Leaderboard ────────────────────────────────────
+
+    /** `?period=week` (default), `last` or `all`. Also sends the signed-in player's own row. */
+    /** `?period=week` (default), `last` or `all`. Also sends the signed-in player's own row. */
+  router.on("GET", "/api/leaderboard", signedIn(60, async (c, req) => {
+    const q = req.query.get("period") ?? "week";
+    const period = (["week", "last", "all"] as const).find((p) => p === q);
+    if (!period) return err(400, "BAD_REQUEST", "period must be week, last or all");
+    const board = leaderboard.board(period, c.id);
+    // Outfits are looked up only for the players who show an avatar, plus the asking player.
+    // A slow or failing store never holds the board up: after 1.5 s it goes without outfits.
+    const shown = board.standings.slice(0, board.avatars);
+    const ids = [...new Set([...shown.map((s) => s.player), c.id])];
+    const outfits: Record<string, string> = await Promise.race([
+      looks.get(ids),
+      new Promise<Record<string, string>>((resolve) => setTimeout(() => resolve({}), 1500)),
+    ]).catch((e: unknown) => {
+      log("looks_get_failed", { error: String((e as Error).message ?? e) });
+      return {} as Record<string, string>;
+    });
+    const withLook = (s: Standing) => ({ ...s, look: outfits[s.player] ?? null });
+    return ok({ ...board, standings: board.standings.map(withLook), you: board.you ? withLook(board.you) : null });
   }));
 
   // ── Zend ────────────────────────────────────────────────────────────────

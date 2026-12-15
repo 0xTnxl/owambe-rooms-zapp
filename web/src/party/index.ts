@@ -5,3 +5,5 @@ export { dressUp } from "./dressup";
 export { mountHero } from "./hero";
 export { partyScreen } from "./screen";
 export { webglOk } from "./stage";
+
+export { portrait } from "./portrait";

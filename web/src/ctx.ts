@@ -5,6 +5,7 @@ export type Screen =
   | { kind: "home" }
   | { kind: "landing"; room: string | null }
   | { kind: "lobby"; lobby: LobbyView }
+  | { kind: "leaderboard" }
   | { kind: "play"; game: Game }
   /** The 3D party for a game that's already running. */
   | { kind: "party"; game: Game }
